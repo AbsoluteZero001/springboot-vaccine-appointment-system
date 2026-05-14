@@ -33,6 +33,12 @@ public class Admin implements UserDetails {
     @Column(nullable = false, length = 20)
     private String role = "ADMIN"; // ADMIN, SUPER_ADMIN
 
+    @Column(length = 20)
+    private String phone;
+
+    @Column(nullable = false)
+    private Integer status = 1; // 0: inactive, 1: active
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private LocalDateTime createTime;
