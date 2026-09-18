@@ -50,6 +50,10 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-cache</artifactId>
         </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
 
         <!-- Database -->
         <dependency>
@@ -150,7 +154,7 @@
                                     <executable>npm</executable>
                                     <workingDirectory>${project.basedir}/frontend</workingDirectory>
                                     <arguments>
-                                        <argument>install</argument>
+                                        <argument>ci</argument>
                                     </arguments>
                                 </configuration>
                             </execution>

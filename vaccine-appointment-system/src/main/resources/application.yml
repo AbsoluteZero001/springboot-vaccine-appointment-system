@@ -71,6 +71,16 @@ springdoc:
     tags-sorter: alpha
     operations-sorter: alpha
 
+# ---- 健康检查 ----
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+
 # ---- 日志 ----
 logging:
   level:

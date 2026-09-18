@@ -52,6 +52,7 @@ public class SecurityConfig {
                 .requestMatchers("/api/vaccines/search").permitAll()
                 .requestMatchers("/api/vaccines/{id}").permitAll()
                 .requestMatchers("/uploads/**").permitAll()
+                .requestMatchers("/actuator/health").permitAll()
                 .requestMatchers("/swagger-ui/**", "/api-docs/**", "/v3/api-docs/**").permitAll()
                     .requestMatchers("/", "/error").permitAll()
                     .requestMatchers("/api/statistics/**").hasRole("ADMIN")
