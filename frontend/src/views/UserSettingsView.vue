@@ -347,6 +347,11 @@ async function submitVerify() {
       auth.currentUser.idCard = verifyForm.idCard.trim()
       if (response.data.gender != null) {
         auth.currentUser.gender = response.data.gender
+        userForm.gender = response.data.gender
+      }
+      if (response.data.birthday) {
+        auth.currentUser.birthday = response.data.birthday
+        userForm.birthday = response.data.birthday
       }
       localStorage.setItem('user', JSON.stringify(auth.currentUser))
     }

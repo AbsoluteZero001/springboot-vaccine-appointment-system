@@ -88,6 +88,14 @@ services:
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
       APP_PORT: ${APP_PORT:-8080}
       UPLOAD_DIR: ${UPLOAD_DIR:-/app/uploads}
+      MAIL_HOST: ${MAIL_HOST:-smtp.exmail.qq.com}
+      MAIL_PORT: ${MAIL_PORT:-465}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-疫苗预约系统}
+      MAIL_SSL_ENABLED: ${MAIL_SSL_ENABLED:-true}
+      MAIL_STARTTLS_ENABLED: ${MAIL_STARTTLS_ENABLED:-false}
     ports:
       - "${APP_PORT:-8080}:8080"
     volumes:

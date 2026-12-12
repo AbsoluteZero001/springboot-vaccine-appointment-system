@@ -163,32 +163,29 @@
                   </div>
                   <div class="form-group-enhanced">
                     <label>手机号 <span class="label-required">*</span></label>
-                    <input v-model="regForm.phone" class="form-control input-enhanced" placeholder="请输入手机号码"
-                           required type="text"/>
+                    <input v-model="regForm.phone" class="form-control input-enhanced"
+                           placeholder="用于接种通知与预约联系" required type="text"/>
                   </div>
                   <div class="form-group-enhanced">
-                    <label>性别</label>
-                    <div class="gender-radio-group">
-                      <label :class="['gender-radio', { active: regForm.gender === 0 }]">
-                        <input v-model="regForm.gender" :value="0" type="radio"/> 未知
-                      </label>
-                      <label :class="['gender-radio', { active: regForm.gender === 1 }]">
-                        <input v-model="regForm.gender" :value="1" type="radio"/> 男
-                      </label>
-                      <label :class="['gender-radio', { active: regForm.gender === 2 }]">
-                        <input v-model="regForm.gender" :value="2" type="radio"/> 女
-                      </label>
+                    <label>邮箱 <span class="label-required">*</span></label>
+                    <div class="input-icon-wrap">
+                      <span class="input-icon">✉️</span>
+                      <input v-model="regForm.email" autocomplete="email" class="form-control input-enhanced"
+                             placeholder="请填写真实邮箱，用于接收验证码" required type="email"/>
                     </div>
                   </div>
                   <div class="form-group-enhanced">
-                    <label>生日</label>
-                    <input v-model="regForm.birthday" class="form-control input-enhanced" type="date"/>
+                    <label>邮箱验证码 <span class="label-required">*</span></label>
+                    <div class="code-row">
+                      <input v-model="regForm.emailCode" autocomplete="one-time-code" class="form-control input-enhanced"
+                             inputmode="numeric" maxlength="6" placeholder="6 位数字验证码" required type="text"/>
+                      <button :disabled="!canSendCode" class="btn-code" type="button" @click="handleSendCode">
+                        {{ codeButtonText }}
+                      </button>
+                    </div>
+                    <p class="code-tip">验证码发送至真实邮箱，10 分钟内有效；未收到请检查垃圾邮件</p>
                   </div>
-                  <div class="form-group-enhanced">
-                    <label>备注</label>
-                    <textarea v-model="regForm.remark" class="form-control input-enhanced" placeholder="备注信息（选填）"
-                              rows="2"></textarea>
-                  </div>
+                  <p class="register-hint">性别、生日等资料可在登录后到「设置」完善；实名认证时会按身份证自动补全。</p>
                   <LoginMessage :data="regMsgData" />
                   <div class="btn-center-wrap">
                     <button class="btn btn-shimmer btn-login-submit" type="submit">注 册</button>
@@ -210,7 +207,7 @@
 </template>
 
 <script setup>
-import {onMounted, reactive, ref} from 'vue'
+import {computed, onMounted, onUnmounted, reactive, ref} from 'vue'
 import {useRouter} from 'vue-router'
 import SiteHeader from '@/components/SiteHeader.vue'
 import SiteFooter from '@/components/SiteFooter.vue'
@@ -231,13 +228,68 @@ const regForm = reactive({
   username: '',
   password: '',
   phone: '',
-  gender: 0,
-  birthday: '',
-  remark: ''
+  email: '',
+  emailCode: ''
 })
 
 const loginMsgData = ref(null)
 const regMsgData = ref(null)
+
+// ── 邮箱验证码 ───────────────────────────────────────────
+const EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/
+const codeSending = ref(false)
+const countdown = ref(0)
+const codeSentEmail = ref('')
+let countdownTimer = null
+
+const emailChanged = computed(() => regForm.email.trim().toLowerCase() !== codeSentEmail.value)
+const canSendCode = computed(() => !codeSending.value && (countdown.value <= 0 || emailChanged.value))
+const codeButtonText = computed(() => {
+  if (codeSending.value) return '发送中...'
+  if (countdown.value > 0 && !emailChanged.value) return `${countdown.value} 秒后重发`
+  return '获取验证码'
+})
+
+function clearCountdown() {
+  if (countdownTimer) {
+    clearInterval(countdownTimer)
+    countdownTimer = null
+  }
+  countdown.value = 0
+}
+
+function startCountdown(seconds) {
+  clearCountdown()
+  countdown.value = Math.max(1, Math.ceil(seconds || 60))
+  countdownTimer = setInterval(() => {
+    countdown.value -= 1
+    if (countdown.value <= 0) clearCountdown()
+  }, 1000)
+}
+
+async function handleSendCode() {
+  const email = regForm.email.trim()
+  if (!EMAIL_RE.test(email)) {
+    regMsgData.value = {error: '请先填写正确的邮箱地址'}
+    return
+  }
+  codeSending.value = true
+  const result = await auth.sendEmailCode(email)
+  codeSending.value = false
+
+  if (result.error) {
+    regMsgData.value = {error: result.error}
+    if (result.retryAfter > 0) startCountdown(result.retryAfter)
+    return
+  }
+
+  regMsgData.value = null
+  const minutes = Math.max(1, Math.round((result.expireSeconds || 600) / 60))
+  codeSentEmail.value = email.toLowerCase()
+  regForm.emailCode = ''
+  showAlert(`验证码已发送至 ${result.maskedEmail}，${minutes} 分钟内有效`, 'success')
+  startCountdown(result.resendAfter || 60)
+}
 
 function showAlert(message, type = 'success') {
   alertRef.value?.showModal(message, type)
@@ -267,24 +319,37 @@ async function handleRegister() {
     regMsgData.value = {error: '手机号不能为空'}
     return
   }
+  const email = regForm.email.trim()
+  if (!email) {
+    regMsgData.value = {error: '邮箱不能为空'}
+    return
+  }
+  if (!EMAIL_RE.test(email)) {
+    regMsgData.value = {error: '邮箱格式不正确，请填写真实可收信的邮箱'}
+    return
+  }
+  if (!/^\d{6}$/.test(regForm.emailCode.trim())) {
+    regMsgData.value = {error: '请输入 6 位邮箱验证码'}
+    return
+  }
   const result = await auth.registerUser({
     username: regForm.username,
     password: regForm.password,
     phone: regForm.phone,
-    gender: regForm.gender,
-    birthday: regForm.birthday || undefined,
-    remark: regForm.remark || undefined
+    email,
+    emailCode: regForm.emailCode.trim()
   })
   if (!result.error) {
     regMsgData.value = null
-    showAlert('注册成功！请登录', 'success')
+    showAlert('注册成功！请登录，登录后可在「设置」完善资料', 'success')
     activeTab.value = 'user-login'
     regForm.username = ''
     regForm.password = ''
     regForm.phone = ''
-    regForm.gender = 0
-    regForm.birthday = ''
-    regForm.remark = ''
+    regForm.email = ''
+    regForm.emailCode = ''
+    codeSentEmail.value = ''
+    clearCountdown()
   } else {
     regMsgData.value = result
   }
@@ -296,6 +361,8 @@ onMounted(() => {
     else router.replace('/dashboard')
   }
 })
+
+onUnmounted(() => clearCountdown())
 </script>
 
 <style scoped>
@@ -621,40 +688,64 @@ onMounted(() => {
   margin-left: 2px;
 }
 
-.gender-radio-group {
+/* 邮箱验证码行 */
+.code-row {
   display: flex;
-  gap: 12px;
+  align-items: stretch;
+  gap: 10px;
 }
 
-.gender-radio {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 8px 12px;
-  border: 1.5px solid #e2e8f0;
-  border-radius: 8px;
+.code-row .form-control {
+  flex: 1 1 auto;
+  min-width: 0;
+  letter-spacing: 2px;
+}
+
+.btn-code {
+  flex: 0 0 auto;
+  min-width: 118px;
+  padding: 0 14px;
+  border: 1.5px solid var(--primary-color);
+  border-radius: var(--border-radius-sm, 8px);
+  background: rgba(67, 97, 238, 0.06);
+  color: var(--primary-color);
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
   transition: all 0.25s ease;
-  font-size: 0.85rem;
+}
+
+.btn-code:hover:not(:disabled) {
+  background: var(--primary-color);
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(67, 97, 238, 0.28);
+}
+
+.btn-code:disabled {
+  border-color: #e2e8f0;
+  background: #f8fafc;
+  color: var(--gray-light);
+  cursor: not-allowed;
+}
+
+.code-tip {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--gray-light);
+}
+
+.register-hint {
+  margin: -2px 0 14px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(67, 97, 238, 0.05);
+  border-left: 3px solid var(--primary-color);
+  font-size: 12px;
+  line-height: 1.6;
   color: var(--gray-color);
-}
-
-.gender-radio input[type="radio"] {
-  display: none;
-}
-
-.gender-radio:hover {
-  border-color: var(--primary-color);
-  background: rgba(67, 97, 238, 0.04);
-}
-
-.gender-radio.active {
-  border-color: var(--primary-color);
-  background: rgba(67, 97, 238, 0.08);
-  color: var(--primary-color);
-  font-weight: 600;
 }
 
 textarea.form-control {

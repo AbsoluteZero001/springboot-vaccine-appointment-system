@@ -1,0 +1,46 @@
+package com.springboot.vaccineappointmentsystem.config;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.core.env.StandardEnvironment;
+
+import java.nio.file.Files;
+import java.nio.file.Paths;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+class DotEnvMailEnvironmentPostProcessorTest {
+
+    private final DotEnvMailEnvironmentPostProcessor processor = new DotEnvMailEnvironmentPostProcessor();
+
+    @Test
+    void loadsMailKeysFromDotEnvAndIgnoresOtherKeys() {
+        assumeTrue(Files.isRegularFile(Paths.get(".env")), "本地无 .env 时跳过");
+
+        StandardEnvironment environment = new StandardEnvironment();
+        processor.postProcessEnvironment(environment, null);
+
+        // .env 中的 MAIL_ 前缀键应被载入
+        assertEquals("smtp.exmail.qq.com", environment.getProperty("MAIL_HOST"));
+        assertEquals("465", environment.getProperty("MAIL_PORT"));
+        // 非 MAIL_ 前缀的键不得进入环境，避免把数据库、Profile 等配置带入应用
+        assertNull(environment.getProperty("DB_HOST"));
+        assertNull(environment.getProperty("SPRING_PROFILES_ACTIVE"));
+    }
+
+    @Test
+    void doesNotOverrideHigherPrioritySource() {
+        assumeTrue(Files.isRegularFile(Paths.get(".env")), "本地无 .env 时跳过");
+
+        StandardEnvironment environment = new StandardEnvironment();
+        // 系统属性优先级高于追加的 .env 来源
+        System.setProperty("MAIL_HOST", "smtp.override.example");
+        try {
+            processor.postProcessEnvironment(environment, null);
+            assertEquals("smtp.override.example", environment.getProperty("MAIL_HOST"));
+        } finally {
+            System.clearProperty("MAIL_HOST");
+        }
+    }
+}

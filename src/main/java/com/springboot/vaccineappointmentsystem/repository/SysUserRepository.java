@@ -13,6 +13,8 @@ public interface SysUserRepository extends JpaRepository<SysUser, Long> {
 
     Optional<SysUser> findByPhone(String phone);
 
+    Optional<SysUser> findByEmail(String email);
+
     List<SysUser> findByRole(String role);
 
     long countByRole(String role);
@@ -20,4 +22,6 @@ public interface SysUserRepository extends JpaRepository<SysUser, Long> {
     boolean existsByUsername(String username);
 
     boolean existsByPhone(String phone);
+
+    boolean existsByEmail(String email);
 }

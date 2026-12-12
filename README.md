@@ -198,7 +198,36 @@ JWT_SECRET=change-me-to-a-random-64-character-string-in-production
 # 端口
 APP_PORT=8080
 FRONTEND_PORT=80
+
+# 邮件（注册邮箱验证码，不配置则无法注册）
+MAIL_HOST=smtp.exmail.qq.com
+MAIL_PORT=465
+MAIL_USERNAME=tangjinjie@ganlion.cc
+MAIL_PASSWORD=            # 邮箱后台生成的客户端授权码，不是登录密码
+MAIL_FROM=tangjinjie@ganlion.cc
+MAIL_FROM_NAME=疫苗预约系统
+MAIL_SSL_ENABLED=true
+MAIL_STARTTLS_ENABLED=false
 ```
+
+### 注册邮箱验证（真实收码）
+
+注册流程必须通过邮箱验证码校验，验证码由系统通过 SMTP 真实投递到用户邮箱。
+
+1. 在邮箱后台开启 SMTP 服务并生成「客户端授权码」（腾讯企业邮/QQ 邮箱/163 邮箱均需授权码）。
+2. 在 `.env` 中填写 `MAIL_USERNAME`（发件邮箱）、`MAIL_PASSWORD`（授权码）、`MAIL_FROM`（一般与发件邮箱一致）。
+3. 重启服务后，注册页点击「获取验证码」，验证码邮件会发送到填写的邮箱，10 分钟内有效。
+
+常见服务商参数：
+
+| 服务商     | MAIL_HOST          | MAIL_PORT | 加密方式           |
+| ---------- | ------------------ | --------- | ------------------ |
+| 腾讯企业邮 | `smtp.exmail.qq.com` | `465`     | SSL（默认配置）    |
+| QQ 邮箱    | `smtp.qq.com`        | `465`     | SSL                |
+| 163 邮箱   | `smtp.163.com`       | `465`     | SSL                |
+
+限流策略（可通过 `MAIL_CODE_EXPIRE_SECONDS`、`MAIL_RESEND_SECONDS`、`MAIL_MAX_SENDS_PER_HOUR`、`MAIL_MAX_SENDS_PER_IP` 调整）：
+同一邮箱 60 秒内不可重复发送、每小时最多 5 次；同一 IP 每小时最多 20 次；单个验证码最多尝试 5 次，验证成功后立即失效。
 
 ### Spring Profile
 
@@ -216,8 +245,9 @@ FRONTEND_PORT=80
 | Method | Path                  | 说明                                               |
 | ------ | --------------------- | -------------------------------------------------- |
 | POST   | `/api/auth/login`     | 统一登录，返回完整用户资料（含头像、实名、手机等） |
+| POST   | `/api/auth/email-code` | 发送注册邮箱验证码（限流 + 真实 SMTP 投递）       |
 | GET    | `/api/auth/verify`    | 验证 Token 并同步完整用户资料                      |
-| POST   | `/api/users/register` | 用户注册                                           |
+| POST   | `/api/users/register` | 用户注册（需携带 email + emailCode）               |
 
 ### 用户接口
 

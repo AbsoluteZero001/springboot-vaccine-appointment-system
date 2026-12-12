@@ -34,6 +34,12 @@ public class SysUser implements UserDetails {
     @Column(unique = true, nullable = false, length = 20)
     private String phone;
 
+    @Column(unique = true, length = 100)
+    private String email;
+
+    @Column(nullable = false)
+    private Integer emailVerified = 0; // 0=邮箱未验证 1=邮箱已验证
+
     @Column(nullable = false, length = 20)
     private String role = "ROLE_USER"; // ROLE_USER or ROLE_ADMIN
 

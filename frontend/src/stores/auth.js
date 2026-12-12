@@ -53,6 +53,8 @@ export const useAuthStore = defineStore('auth', () => {
                 username: body.data.username,
                 nickname: body.data.nickname || body.data.username,
                 phone: body.data.phone || '',
+                email: body.data.email || '',
+                emailVerified: body.data.emailVerified || 0,
                 role: body.data.role,
                 status: body.data.status,
                 isVerified: body.data.isVerified || 0,
@@ -87,6 +89,27 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  // 发送注册邮箱验证码
+  async function sendEmailCode(email) {
+    try {
+      const response = await api.post('/auth/email-code', { email })
+      const data = response.data?.data || {}
+      return {
+        maskedEmail: data.maskedEmail || email,
+        expireSeconds: data.expireSeconds ?? 600,
+        resendAfter: data.resendAfter ?? 60
+      }
+    } catch (error) {
+      if (error.response?.data) {
+        return {
+          error: error.response.data.error || '验证码发送失败，请稍后重试',
+          retryAfter: error.response.data.retryAfter
+        }
+      }
+      return { error: '网络连接失败，请稍后重试' }
+    }
+  }
+
     // Verify the stored token with the backend on app startup and sync user profile.
   async function verifySession() {
     const storedToken = localStorage.getItem('accessToken')
@@ -107,6 +130,8 @@ export const useAuthStore = defineStore('auth', () => {
                 username: response.data.username,
                 nickname: response.data.nickname || response.data.username,
                 phone: response.data.phone || '',
+                email: response.data.email || '',
+                emailVerified: response.data.emailVerified || 0,
                 role: response.data.role,
                 status: response.data.status,
                 isVerified: response.data.isVerified || 0,
@@ -140,6 +165,7 @@ export const useAuthStore = defineStore('auth', () => {
     logout,
       login,
     registerUser,
+    sendEmailCode,
     verifySession
   }
 })

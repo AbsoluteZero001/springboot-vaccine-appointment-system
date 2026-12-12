@@ -3,7 +3,10 @@ package com.springboot.vaccineappointmentsystem.controller;
 import com.springboot.vaccineappointmentsystem.config.JwtTokenProvider;
 import com.springboot.vaccineappointmentsystem.entity.SysUser;
 import com.springboot.vaccineappointmentsystem.repository.SysUserRepository;
+import com.springboot.vaccineappointmentsystem.service.EmailVerificationService;
 import com.springboot.vaccineappointmentsystem.service.LoginAttemptService;
+import com.springboot.vaccineappointmentsystem.service.MailService;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -32,6 +35,12 @@ public class AuthController {
     @Autowired
     private LoginAttemptService loginAttemptService;
 
+    @Autowired
+    private EmailVerificationService emailVerificationService;
+
+    @Autowired
+    private MailService mailService;
+
     public static class LoginRequest {
         private String username;
         private String password;
@@ -51,6 +60,70 @@ public class AuthController {
         public void setPassword(String password) {
             this.password = password;
         }
+    }
+
+    /**
+     * 发送邮箱验证码（注册前调用，无需登录）。
+     * 限流：同一邮箱 60 秒内不可重复发送、每小时最多 5 次；同一 IP 每小时最多 20 次。
+     */
+    @PostMapping("/email-code")
+    public ResponseEntity<?> sendEmailCode(@RequestBody(required = false) Map<String, String> body,
+                                           HttpServletRequest request) {
+        String email = body == null ? null : body.get("email");
+        Map<String, Object> error = new HashMap<>();
+
+        if (email == null || email.isBlank()) {
+            error.put("error", "请输入邮箱地址");
+            return ResponseEntity.badRequest().body(error);
+        }
+        String normalized = EmailVerificationService.normalize(email);
+        if (!EmailVerificationService.isValidEmail(normalized)) {
+            error.put("error", "邮箱格式不正确，请填写真实可收信的邮箱");
+            return ResponseEntity.badRequest().body(error);
+        }
+
+        String clientIp = resolveClientIp(request);
+        EmailVerificationService.SendCodeResult result =
+                emailVerificationService.createCode(normalized, clientIp);
+        if (!result.success()) {
+            error.put("error", result.message());
+            if (result.retryAfterSeconds() > 0) {
+                error.put("retryAfter", result.retryAfterSeconds());
+            }
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(error);
+        }
+
+        try {
+            mailService.sendVerificationCode(normalized, result.code(), result.expireSeconds());
+        } catch (MailService.MailDeliveryException e) {
+            // 发送失败立即释放验证码，用户可直接重试
+            emailVerificationService.discard(normalized, clientIp);
+            error.put("error", e.getMessage());
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(error);
+        }
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("maskedEmail", EmailVerificationService.maskEmail(normalized));
+        data.put("expireSeconds", result.expireSeconds());
+        data.put("resendAfter", result.retryAfterSeconds());
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("code", 200);
+        response.put("message", "验证码已发送");
+        response.put("data", data);
+        return ResponseEntity.ok(response);
+    }
+
+    private String resolveClientIp(HttpServletRequest request) {
+        String forwarded = request.getHeader("X-Forwarded-For");
+        if (forwarded != null && !forwarded.isBlank()) {
+            return forwarded.split(",")[0].trim();
+        }
+        String realIp = request.getHeader("X-Real-IP");
+        if (realIp != null && !realIp.isBlank()) {
+            return realIp.trim();
+        }
+        return request.getRemoteAddr();
     }
 
     @PostMapping("/login")
@@ -94,6 +167,8 @@ public class AuthController {
             data.put("username", sysUser.getUsername());
             data.put("nickname", sysUser.getNickname() != null ? sysUser.getNickname() : sysUser.getUsername());
             data.put("phone", sysUser.getPhone());
+            data.put("email", sysUser.getEmail());
+            data.put("emailVerified", sysUser.getEmailVerified());
             data.put("role", sysUser.getRole());
             data.put("status", sysUser.getStatus());
             data.put("isVerified", sysUser.getIsVerified());
@@ -140,6 +215,8 @@ public class AuthController {
             response.put("id", u.getId());
             response.put("nickname", u.getNickname());
             response.put("phone", u.getPhone());
+            response.put("email", u.getEmail());
+            response.put("emailVerified", u.getEmailVerified());
             response.put("status", u.getStatus());
             response.put("isVerified", u.getIsVerified());
             response.put("realName", u.getRealName());

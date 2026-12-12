@@ -60,6 +60,8 @@ CREATE TABLE `sys_user`
     `username`    VARCHAR(50)  NOT NULL,
     `password`    VARCHAR(100) NOT NULL,
     `phone`       VARCHAR(20)  NOT NULL,
+    `email`       VARCHAR(100)          DEFAULT NULL COMMENT '注册邮箱（需验证码验证）',
+    `email_verified` INT       NOT NULL DEFAULT 0 COMMENT '0=邮箱未验证 1=已验证',
     `role`        VARCHAR(20)  NOT NULL,
     `status`      INT          NOT NULL DEFAULT 1 COMMENT '0=禁用 1=正常',
     `nickname`    VARCHAR(50)  DEFAULT NULL COMMENT '用户昵称',
@@ -75,6 +77,7 @@ CREATE TABLE `sys_user`
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_sys_user_username` (`username`),
     UNIQUE KEY `uk_sys_user_phone` (`phone`),
+    UNIQUE KEY `uk_sys_user_email` (`email`),
     INDEX `idx_sys_user_role` (`role`),
     INDEX `idx_sys_user_status` (`status`)
 ) ENGINE = InnoDB

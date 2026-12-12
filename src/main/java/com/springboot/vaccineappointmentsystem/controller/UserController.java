@@ -2,6 +2,7 @@ package com.springboot.vaccineappointmentsystem.controller;
 
 import com.springboot.vaccineappointmentsystem.entity.SysUser;
 import com.springboot.vaccineappointmentsystem.repository.SysUserRepository;
+import com.springboot.vaccineappointmentsystem.service.EmailVerificationService;
 import com.springboot.vaccineappointmentsystem.service.FileStorageService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
@@ -27,6 +28,9 @@ public class UserController {
     @Autowired
     private FileStorageService fileStorageService;
 
+    @Autowired
+    private EmailVerificationService emailVerificationService;
+
     private static final Pattern ID_CARD_PATTERN = Pattern.compile("^[1-9]\\d{5}(18|19|20)\\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\\d|3[01])\\d{3}[\\dXx]$");
     private static final Pattern PHONE_PATTERN = Pattern.compile("^1[3-9]\\d{9}$");
     private static final long ONE_YEAR_SECONDS = 365L * 24 * 60 * 60;
@@ -34,18 +38,29 @@ public class UserController {
     @PostMapping("/register")
     public ResponseEntity<?> register(@RequestBody Map<String, Object> body) {
         try {
-            String username = (String) body.get("username");
-            String password = (String) body.get("password");
-            String phone = (String) body.get("phone");
+            String username = trimToEmpty(body.get("username"));
+            String password = body.get("password") == null ? "" : (String) body.get("password");
+            String phone = trimToEmpty(body.get("phone"));
+            String email = EmailVerificationService.normalize(body.get("email") == null ? null : body.get("email").toString());
+            String emailCode = trimToEmpty(body.get("emailCode"));
 
-            if (username == null || username.isBlank()) {
+            if (username.isEmpty()) {
                 return badRequest("用户名不能为空");
             }
-            if (password == null || password.isBlank()) {
+            if (password.isBlank()) {
                 return badRequest("密码不能为空");
             }
-            if (phone == null || phone.isBlank()) {
+            if (phone.isEmpty()) {
                 return badRequest("手机号不能为空");
+            }
+            if (email.isEmpty()) {
+                return badRequest("邮箱不能为空");
+            }
+            if (!EmailVerificationService.isValidEmail(email)) {
+                return badRequest("邮箱格式不正确，请填写真实可收信的邮箱");
+            }
+            if (emailCode.isEmpty()) {
+                return badRequest("请输入邮箱验证码");
             }
             if (sysUserRepository.existsByUsername(username)) {
                 return badRequest("用户名已存在");
@@ -53,11 +68,23 @@ public class UserController {
             if (sysUserRepository.existsByPhone(phone)) {
                 return badRequest("手机号已注册");
             }
+            if (sysUserRepository.existsByEmail(email)) {
+                return badRequest("该邮箱已被注册");
+            }
+
+            // 校验并消费邮箱验证码（一次性，校验成功立即失效）
+            EmailVerificationService.VerifyResult verifyResult =
+                    emailVerificationService.verifyAndConsume(email, emailCode);
+            if (!verifyResult.success()) {
+                return badRequest(verifyResult.message());
+            }
 
             SysUser user = new SysUser();
             user.setUsername(username);
             user.setPassword(passwordEncoder.encode(password));
             user.setPhone(phone);
+            user.setEmail(email);
+            user.setEmailVerified(1);
             user.setRole("ROLE_USER");
             user.setStatus(1);
             user.setNickname(username); // 默认昵称等于用户名
@@ -78,11 +105,17 @@ public class UserController {
             response.put("id", saved.getId());
             response.put("username", saved.getUsername());
             response.put("nickname", saved.getNickname());
+            response.put("email", saved.getEmail());
+            response.put("emailVerified", saved.getEmailVerified());
             response.put("message", "注册成功");
             return ResponseEntity.ok(response);
         } catch (RuntimeException e) {
             return badRequest(e.getMessage());
         }
+    }
+
+    private String trimToEmpty(Object value) {
+        return value == null ? "" : value.toString().trim();
     }
 
     @GetMapping
@@ -265,6 +298,17 @@ public class UserController {
             user.setGender(derivedGender);
         }
 
+        // 生日为空时，用身份证第 7-14 位（yyyyMMdd）自动补全，注册时无需用户填写
+        if (user.getBirthday() == null) {
+            try {
+                String birthDigits = idCard.substring(6, 14);
+                user.setBirthday(java.time.LocalDate.parse(birthDigits,
+                        java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd")));
+            } catch (RuntimeException ignored) {
+                // 日期非法时保持为空，由用户在设置页补填
+            }
+        }
+
         user.setRealName(realName);
         user.setIdCard(idCard);
         user.setIsVerified(1);
@@ -274,6 +318,7 @@ public class UserController {
         resp.put("message", "实名认证成功");
         resp.put("isVerified", 1);
         resp.put("gender", user.getGender());
+        resp.put("birthday", user.getBirthday() != null ? user.getBirthday().toString() : null);
         return ResponseEntity.ok(resp);
     }
 

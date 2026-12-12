@@ -48,6 +48,27 @@ spring:
       max-file-size: 10MB
       max-request-size: 10MB
 
+  # ---- 邮件（注册邮箱验证码）----
+  # 默认按腾讯企业邮（smtp.exmail.qq.com:465/SSL）配置，
+  # QQ 邮箱用 smtp.qq.com、163 邮箱用 smtp.163.com，密码填“客户端授权码”而非登录密码。
+  mail:
+    host: ${MAIL_HOST:smtp.exmail.qq.com}
+    port: ${MAIL_PORT:465}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    default-encoding: UTF-8
+    properties:
+      mail:
+        smtp:
+          auth: true
+          ssl:
+            enable: ${MAIL_SSL_ENABLED:true}
+          starttls:
+            enable: ${MAIL_STARTTLS_ENABLED:false}
+          connectiontimeout: 5000
+          timeout: 5000
+          writetimeout: 5000
+
 # ---- 服务端口 ----
 server:
   port: ${APP_PORT:8080}
@@ -61,6 +82,15 @@ jwt:
 # ---- 应用 ----
 app:
   upload-dir: ${UPLOAD_DIR:./uploads}
+  # 注册邮箱验证码策略
+  mail:
+    enabled: ${MAIL_ENABLED:true}
+    from: ${MAIL_FROM:${MAIL_USERNAME:}}
+    from-name: ${MAIL_FROM_NAME:疫苗预约系统}
+    code-expire-seconds: ${MAIL_CODE_EXPIRE_SECONDS:600}     # 验证码有效期（秒）
+    resend-interval-seconds: ${MAIL_RESEND_SECONDS:60}       # 同邮箱重发冷却（秒）
+    max-sends-per-hour: ${MAIL_MAX_SENDS_PER_HOUR:5}         # 单邮箱每小时上限
+    max-sends-per-ip-per-hour: ${MAIL_MAX_SENDS_PER_IP:20}   # 单 IP 每小时上限
 
 # ---- Swagger / OpenAPI ----
 springdoc:
@@ -80,6 +110,12 @@ management:
   endpoint:
     health:
       show-details: never
+  health:
+    # 邮件只是注册验证码的辅助能力，未配置 SMTP 时不应让 /actuator/health 变 DOWN（返回 503，
+    # 会让 Docker healthcheck 判为 unhealthy 并在日志里反复抛 AuthenticationFailedException）。
+    # 邮件是否可用改由业务侧判断：发送失败时接口会返回明确原因。
+    mail:
+      enabled: false
 
 # ---- 日志 ----
 logging:
