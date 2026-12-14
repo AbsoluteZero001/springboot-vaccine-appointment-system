@@ -18,10 +18,11 @@ import java.util.regex.Pattern;
 @Service
 public class EmailVerificationService {
 
-    /** 常用邮箱格式校验（覆盖绝大多数真实邮箱写法） */
+    /** 常用邮箱格式校验（支持 QQ、163、126、Outlook、Hotmail、Gmail、iCloud 及企业/国际化邮箱） */
     private static final Pattern EMAIL_PATTERN = Pattern.compile(
             "^[A-Za-z0-9._%+\\-]+@[A-Za-z0-9](?:[A-Za-z0-9\\-]*[A-Za-z0-9])?"
-                    + "(?:\\.[A-Za-z0-9](?:[A-Za-z0-9\\-]*[A-Za-z0-9])?)+$");
+                    + "(?:\\.[A-Za-z0-9](?:[A-Za-z0-9\\-]*[A-Za-z0-9])?)*"
+                    + "\\.(?:[A-Za-z]{2,}|xn--[A-Za-z0-9]+)$");
 
     private static final int CODE_LENGTH = 6;
     private static final int MAX_VERIFY_ATTEMPTS = 5;
@@ -121,9 +122,12 @@ public class EmailVerificationService {
         }
     }
 
-    /** 校验并消费验证码，成功后验证码立即失效（一次性）。 */
+    /** 校验并消费验证码，成功后验证码立即失效（一次性、线程安全）。 */
     public VerifyResult verifyAndConsume(String rawEmail, String rawCode) {
         String email = normalize(rawEmail);
+        if (email.isEmpty()) {
+            return VerifyResult.fail("邮箱不能为空");
+        }
         String code = rawCode == null ? "" : rawCode.trim();
         if (code.isEmpty()) {
             return VerifyResult.fail("请输入邮箱验证码");
@@ -134,21 +138,28 @@ public class EmailVerificationService {
         if (entry == null) {
             return VerifyResult.fail("请先获取邮箱验证码");
         }
-        if (entry.isExpired(now)) {
-            codes.remove(email);
-            return VerifyResult.fail("验证码已过期，请重新获取");
-        }
-        if (!entry.code.equals(code)) {
-            entry.attempts++;
-            if (entry.attempts >= MAX_VERIFY_ATTEMPTS) {
-                codes.remove(email);
-                return VerifyResult.fail("验证码错误次数过多，请重新获取");
+        synchronized (entry) {
+            if (entry.consumed) {
+                return VerifyResult.fail("请先获取邮箱验证码");
             }
-            return VerifyResult.fail("验证码不正确，还可尝试 " + (MAX_VERIFY_ATTEMPTS - entry.attempts) + " 次");
-        }
+            if (entry.isExpired(now)) {
+                codes.remove(email, entry);
+                return VerifyResult.fail("验证码已过期，请重新获取");
+            }
+            if (!entry.code.equals(code)) {
+                entry.attempts++;
+                if (entry.attempts >= MAX_VERIFY_ATTEMPTS) {
+                    entry.consumed = true;
+                    codes.remove(email, entry);
+                    return VerifyResult.fail("验证码错误次数过多，请重新获取");
+                }
+                return VerifyResult.fail("验证码不正确，还可尝试 " + (MAX_VERIFY_ATTEMPTS - entry.attempts) + " 次");
+            }
 
-        codes.remove(email);
-        return VerifyResult.ok();
+            entry.consumed = true;
+            codes.remove(email, entry);
+            return VerifyResult.ok();
+        }
     }
 
     /** 邮箱脱敏展示：tangjinjie@ganlion.cc → t***e@ganlion.cc */
@@ -242,6 +253,7 @@ public class EmailVerificationService {
         private final long expireAt;
         private final long sentAt;
         private int attempts;
+        private boolean consumed;
 
         CodeEntry(String code, long expireAt, long sentAt) {
             this.code = code;

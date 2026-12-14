@@ -6,7 +6,11 @@ import com.springboot.vaccineappointmentsystem.repository.SysUserRepository;
 import com.springboot.vaccineappointmentsystem.service.EmailVerificationService;
 import com.springboot.vaccineappointmentsystem.service.LoginAttemptService;
 import com.springboot.vaccineappointmentsystem.service.MailService;
+import com.springboot.vaccineappointmentsystem.service.mail.MailDeliveryException;
+import com.springboot.vaccineappointmentsystem.service.mail.MailErrorType;
 import jakarta.servlet.http.HttpServletRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -22,6 +26,8 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/auth")
 public class AuthController {
+
+    private static final Logger log = LoggerFactory.getLogger(AuthController.class);
 
     @Autowired
     private AuthenticationManager authenticationManager;
@@ -95,10 +101,20 @@ public class AuthController {
 
         try {
             mailService.sendVerificationCode(normalized, result.code(), result.expireSeconds());
-        } catch (MailService.MailDeliveryException e) {
-            // 发送失败立即释放验证码，用户可直接重试
+        } catch (MailDeliveryException e) {
+            // 发送失败立即释放验证码，用户可直接重试，绝不错误返回成功
             emailVerificationService.discard(normalized, clientIp);
             error.put("error", e.getMessage());
+            error.put("errorCode", e.getErrorType().name());
+            HttpStatus status = e.getErrorType() == MailErrorType.INVALID_ADDRESS
+                    ? HttpStatus.BAD_REQUEST
+                    : HttpStatus.SERVICE_UNAVAILABLE;
+            return ResponseEntity.status(status).body(error);
+        } catch (RuntimeException e) {
+            emailVerificationService.discard(normalized, clientIp);
+            log.error("发送邮箱验证码时出现未预期异常 to={}", EmailVerificationService.maskEmail(normalized), e);
+            error.put("error", "系统邮件服务暂不可用，请稍后再试或联系管理员");
+            error.put("errorCode", MailErrorType.SEND_FAILED.name());
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(error);
         }
 

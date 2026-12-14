@@ -50,6 +50,12 @@ export REDIS_PORT=6379
 export REDIS_PASSWORD='替换为强密码或留空'
 export JWT_SECRET='替换为至少 64 位随机字符串'
 export UPLOAD_DIR=/opt/vaccine-app/uploads
+# 邮件服务（腾讯云 SES 推荐，或设 MAIL_PROVIDER=smtp 使用备用 SMTP）
+export MAIL_PROVIDER=tencent
+export MAIL_API_KEY='替换为腾讯云 SecretId:SecretKey'
+export MAIL_TENCENT_REGION=ap-guangzhou
+export MAIL_FROM='noreply@mail.your-domain.com'
+export MAIL_FROM_NAME='疫苗预约系统'
 
 java -jar vaccine-appointment-system-1.0.0.jar
 ```
@@ -58,7 +64,7 @@ java -jar vaccine-appointment-system-1.0.0.jar
 
 ## 上线检查
 
-1. 修改所有默认密码和 `JWT_SECRET`。
+1. 修改所有默认密码和 `JWT_SECRET`，妥善保管 `MAIL_API_KEY` / SMTP 授权码，严禁将 `.env` 或真实密钥提交至仓库。
 2. 只开放实际需要的端口，不要将 MySQL 或 Redis 端口暴露到公网。
 3. 配置 HTTPS、域名和防火墙。
 4. 首次登录后立即修改默认管理员密码。

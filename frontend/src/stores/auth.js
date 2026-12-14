@@ -93,17 +93,30 @@ export const useAuthStore = defineStore('auth', () => {
   async function sendEmailCode(email) {
     try {
       const response = await api.post('/auth/email-code', { email })
-      const data = response.data?.data || {}
+      const body = response.data
+      if (body?.code !== 200 || !body?.data) {
+        return { error: body?.error || body?.message || '验证码发送失败，请稍后重试' }
+      }
+      const data = body.data
       return {
         maskedEmail: data.maskedEmail || email,
         expireSeconds: data.expireSeconds ?? 600,
-        resendAfter: data.resendAfter ?? 60
+        resendAfter: data.resendAfter ?? 60,
+        message: body.message || '验证码已发送'
       }
     } catch (error) {
-      if (error.response?.data) {
+      const data = error.response?.data
+      if (data) {
+        const errorCode = data.errorCode
+        let message = data.error || data.message || '验证码发送失败，请稍后重试'
+        // 兜底过滤：不向用户暴露内部环境变量或发件凭据相关文案
+        if (errorCode === 'NOT_CONFIGURED' || /MAIL_[A-Z_]+|\u6388\u6743\u7801/.test(message)) {
+          message = '系统邮件服务暂不可用，请稍后再试或联系管理员'
+        }
         return {
-          error: error.response.data.error || '验证码发送失败，请稍后重试',
-          retryAfter: error.response.data.retryAfter
+          error: message,
+          errorCode,
+          retryAfter: data.retryAfter
         }
       }
       return { error: '网络连接失败，请稍后重试' }

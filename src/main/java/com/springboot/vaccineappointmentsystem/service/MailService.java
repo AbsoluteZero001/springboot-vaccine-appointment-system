@@ -1,104 +1,129 @@
 package com.springboot.vaccineappointmentsystem.service;
 
-import jakarta.mail.MessagingException;
-import jakarta.mail.internet.InternetAddress;
-import jakarta.mail.internet.MimeMessage;
+import com.springboot.vaccineappointmentsystem.service.mail.EmailMessage;
+import com.springboot.vaccineappointmentsystem.service.mail.EmailProvider;
+import com.springboot.vaccineappointmentsystem.service.mail.MailDeliveryException;
+import com.springboot.vaccineappointmentsystem.service.mail.MailErrorType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.mail.MailException;
-import org.springframework.mail.javamail.JavaMailSender;
-import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
 
-import java.io.UnsupportedEncodingException;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
 /**
- * 邮件发送服务（注册邮箱验证码）。
+ * 邮件发送业务服务（注册邮箱验证码）。
  *
- * <p>SMTP 账号通过环境变量注入，未配置账号密码时 {@link #isConfigured()} 返回 false，
- * 接口会给出明确提示而不是静默失败。</p>
+ * <p>业务层仅依赖统一的 {@link EmailProvider} 接口，不直接耦合特定邮件服务商；
+ * 通过 {@code app.mail.provider}（默认 {@code smtp}）即可切换底层投递实现，
+ * 所有邮件均由系统统一发件身份向动态收件邮箱投递。</p>
  */
 @Service
 public class MailService {
 
     private static final Logger log = LoggerFactory.getLogger(MailService.class);
+    private static final String FRIENDLY_UNAVAILABLE_MSG = "系统邮件服务暂不可用，请稍后再试或联系管理员";
 
-    private final JavaMailSender mailSender;
+    private final Map<String, EmailProvider> providers;
 
     @Value("${app.mail.enabled:true}")
-    private boolean enabled;
+    private boolean enabled = true;
 
-    @Value("${app.mail.from:}")
-    private String from;
+    @Value("${app.mail.provider:smtp}")
+    private String providerType = "smtp";
 
-    @Value("${app.mail.from-name:疫苗预约系统}")
-    private String fromName;
+    @Value("${app.mail.code-expire-seconds:600}")
+    private int defaultExpireSeconds = 600;
 
-    @Value("${spring.mail.username:}")
-    private String smtpUsername;
-
-    @Value("${spring.mail.password:}")
-    private String smtpPassword;
-
-    public MailService(JavaMailSender mailSender) {
-        this.mailSender = mailSender;
+    public MailService(List<EmailProvider> emailProviders) {
+        Map<String, EmailProvider> map = new LinkedHashMap<>();
+        if (emailProviders != null) {
+            for (EmailProvider provider : emailProviders) {
+                if (provider != null && provider.getProviderType() != null) {
+                    map.put(provider.getProviderType().trim().toLowerCase(Locale.ROOT), provider);
+                }
+            }
+        }
+        this.providers = Collections.unmodifiableMap(map);
     }
 
-    /** SMTP 账号是否已配置完整。 */
+    /** 当前启用的邮件服务提供商配置是否完整可用。 */
     public boolean isConfigured() {
-        return enabled && notBlank(from) && notBlank(smtpUsername) && notBlank(smtpPassword);
+        if (!enabled) {
+            return false;
+        }
+        EmailProvider provider = resolveActiveProvider();
+        return provider != null && provider.isConfigured();
+    }
+
+    /** 当前配置的邮件提供商标识（如 smtp / aliyun / tencent / ses / sendgrid）。 */
+    public String getActiveProviderType() {
+        return providerType == null ? "" : providerType.trim().toLowerCase(Locale.ROOT);
     }
 
     /**
-     * 发送验证码邮件。
+     * 发送注册验证码邮件（使用默认有效期）。
      *
-     * @param toEmail       收件邮箱
+     * @param email 动态收件邮箱地址
+     * @param code  6 位验证码
+     */
+    public void sendVerificationCode(String email, String code) {
+        sendVerificationCode(email, code, defaultExpireSeconds);
+    }
+
+    /**
+     * 发送注册验证码邮件。
+     *
+     * @param email         动态收件邮箱地址
      * @param code          6 位验证码
      * @param expireSeconds 有效期（秒）
-     * @throws MailDeliveryException 未配置 SMTP 或发送失败
+     * @throws MailDeliveryException 未配置、发件认证失败、地址无效或投递失败时抛出
      */
-    public void sendVerificationCode(String toEmail, String code, int expireSeconds) {
-        if (!isConfigured()) {
-            throw new MailDeliveryException(buildConfigurationHint());
+    public void sendVerificationCode(String email, String code, int expireSeconds) {
+        String recipient = EmailVerificationService.normalize(email);
+        if (recipient.isEmpty() || !EmailVerificationService.isValidEmail(recipient)) {
+            throw new MailDeliveryException(MailErrorType.INVALID_ADDRESS, "邮箱格式不正确，请填写真实可收信的邮箱");
+        }
+        if (code == null || code.trim().isEmpty()) {
+            throw new MailDeliveryException(MailErrorType.SEND_FAILED, "验证码生成异常，请稍后重试");
         }
 
-        int expireMinutes = Math.max(1, expireSeconds / 60);
-        MimeMessage message = mailSender.createMimeMessage();
-        try {
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-            helper.setFrom(buildFromAddress());
-            helper.setTo(toEmail);
-            helper.setSubject("【疫苗预约系统】邮箱验证码 " + code);
-            helper.setText(buildPlainText(code, expireMinutes), buildHtml(code, expireMinutes));
-            mailSender.send(message);
-            log.info("验证码邮件已发送至 {}", EmailVerificationService.maskEmail(toEmail));
-        } catch (MessagingException | UnsupportedEncodingException | MailException e) {
-            log.warn("验证码邮件发送失败 to={} reason={}", EmailVerificationService.maskEmail(toEmail), e.getMessage());
-            throw new MailDeliveryException("验证码邮件发送失败，请确认邮箱地址正确或稍后重试");
-        }
-    }
-
-    private InternetAddress buildFromAddress() throws UnsupportedEncodingException {
-        String address = notBlank(from) ? from : smtpUsername;
-        return new InternetAddress(address, fromName, "UTF-8");
-    }
-
-    /** 明确告诉使用者缺哪一项配置，避免“未配置”这类无法定位的提示。 */
-    private String buildConfigurationHint() {
         if (!enabled) {
-            return "邮件功能已关闭（MAIL_ENABLED=false），注册验证码无法发送";
+            log.warn("系统邮件功能已关闭（app.mail.enabled=false），无法发送验证码至 {}",
+                    EmailVerificationService.maskEmail(recipient));
+            throw new MailDeliveryException(MailErrorType.NOT_CONFIGURED, FRIENDLY_UNAVAILABLE_MSG);
         }
-        if (!notBlank(from)) {
-            return "未配置发件人地址，请设置 MAIL_FROM 或 MAIL_USERNAME";
+
+        EmailProvider provider = resolveActiveProvider();
+        if (provider == null) {
+            log.error("未找到类型为 [{}] 的邮件服务提供商，可用提供商: {}", getActiveProviderType(), providers.keySet());
+            throw new MailDeliveryException(MailErrorType.NOT_CONFIGURED, FRIENDLY_UNAVAILABLE_MSG);
         }
-        if (!notBlank(smtpUsername)) {
-            return "未配置发件邮箱账号，请设置 MAIL_USERNAME";
+
+        int effectiveExpireSeconds = expireSeconds > 0 ? expireSeconds : defaultExpireSeconds;
+        int expireMinutes = Math.max(1, effectiveExpireSeconds / 60);
+        String cleanCode = code.trim();
+
+        EmailMessage message = new EmailMessage(
+                recipient,
+                "【疫苗预约系统】注册邮箱验证码",
+                buildPlainText(cleanCode, expireMinutes),
+                buildHtml(cleanCode, expireMinutes),
+                Map.of("code", cleanCode, "expireMinutes", String.valueOf(expireMinutes))
+        );
+        provider.send(message);
+    }
+
+    private EmailProvider resolveActiveProvider() {
+        String key = getActiveProviderType();
+        if (key.isEmpty()) {
+            return null;
         }
-        if (!notBlank(smtpPassword)) {
-            return "未配置邮箱授权码（MAIL_PASSWORD），请填写邮箱后台生成的客户端专用密码";
-        }
-        return "邮件服务配置不完整，请检查 SMTP 账号与授权码";
+        return providers.get(key);
     }
 
     private String buildPlainText(String code, int expireMinutes) {
@@ -130,16 +155,5 @@ public class MailService {
                 + "</div>"
                 + "<div style=\"max-width:520px;margin:14px auto 0;text-align:center;font-size:11px;color:#9ca3af;\">此邮件由系统自动发送，请勿直接回复</div>"
                 + "</div>";
-    }
-
-    private static boolean notBlank(String value) {
-        return value != null && !value.trim().isEmpty();
-    }
-
-    /** 邮件发送异常（配置缺失或投递失败），消息可直接展示给用户。 */
-    public static class MailDeliveryException extends RuntimeException {
-        public MailDeliveryException(String message) {
-            super(message);
-        }
     }
 }

@@ -171,7 +171,7 @@
                     <div class="input-icon-wrap">
                       <span class="input-icon">✉️</span>
                       <input v-model="regForm.email" autocomplete="email" class="form-control input-enhanced"
-                             placeholder="请填写真实邮箱，用于接收验证码" required type="email"/>
+                             placeholder="支持 QQ / 163 / Outlook / Gmail / 企业邮箱等" required type="email"/>
                     </div>
                   </div>
                   <div class="form-group-enhanced">
@@ -183,7 +183,7 @@
                         {{ codeButtonText }}
                       </button>
                     </div>
-                    <p class="code-tip">验证码发送至真实邮箱，10 分钟内有效；未收到请检查垃圾邮件</p>
+                    <p class="code-tip">系统将向您的邮箱发送 6 位验证码（10 分钟内有效），未收到请检查垃圾邮件</p>
                   </div>
                   <p class="register-hint">性别、生日等资料可在登录后到「设置」完善；实名认证时会按身份证自动补全。</p>
                   <LoginMessage :data="regMsgData" />
@@ -236,7 +236,7 @@ const loginMsgData = ref(null)
 const regMsgData = ref(null)
 
 // ── 邮箱验证码 ───────────────────────────────────────────
-const EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/
+const EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\.(?:[A-Za-z]{2,}|xn--[A-Za-z0-9]+)$/
 const codeSending = ref(false)
 const countdown = ref(0)
 const codeSentEmail = ref('')
@@ -269,17 +269,27 @@ function startCountdown(seconds) {
 
 async function handleSendCode() {
   const email = regForm.email.trim()
+  regMsgData.value = null
+  if (!email) {
+    regMsgData.value = {error: '请输入邮箱地址'}
+    return
+  }
   if (!EMAIL_RE.test(email)) {
-    regMsgData.value = {error: '请先填写正确的邮箱地址'}
+    regMsgData.value = {error: '邮箱格式不正确，请输入常见邮箱地址（如 QQ、163、Outlook、Gmail 等）'}
     return
   }
   codeSending.value = true
-  const result = await auth.sendEmailCode(email)
-  codeSending.value = false
+  let result
+  try {
+    result = await auth.sendEmailCode(email)
+  } finally {
+    codeSending.value = false
+  }
 
   if (result.error) {
     regMsgData.value = {error: result.error}
     if (result.retryAfter > 0) startCountdown(result.retryAfter)
+    showAlert(result.error, 'error')
     return
   }
 
@@ -315,6 +325,7 @@ async function handleLogin() {
 }
 
 async function handleRegister() {
+  regMsgData.value = null
   if (!regForm.phone.trim()) {
     regMsgData.value = {error: '手机号不能为空'}
     return

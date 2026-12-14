@@ -28,8 +28,38 @@ class EmailVerificationServiceTest {
         assertFalse(EmailVerificationService.isValidEmail("user@"));
         assertFalse(EmailVerificationService.isValidEmail("@qq.com"));
         assertFalse(EmailVerificationService.isValidEmail("user@qq"));
-        assertTrue(EmailVerificationService.isValidEmail("tangjinjie@ganlion.cc"));
+        assertFalse(EmailVerificationService.isValidEmail("user@123.456"));
+        assertFalse(EmailVerificationService.isValidEmail("user@-bad.com"));
+        assertFalse(EmailVerificationService.isValidEmail("user@bad..com"));
+    }
+
+    @Test
+    void acceptsAllMajorEmailProvidersAndCorporateDomains() {
+        assertTrue(EmailVerificationService.isValidEmail("123456@qq.com"));
+        assertTrue(EmailVerificationService.isValidEmail("user@foxmail.com"));
         assertTrue(EmailVerificationService.isValidEmail("a.b+c@163.com"));
+        assertTrue(EmailVerificationService.isValidEmail("user@126.com"));
+        assertTrue(EmailVerificationService.isValidEmail("user@outlook.com"));
+        assertTrue(EmailVerificationService.isValidEmail("user@hotmail.com"));
+        assertTrue(EmailVerificationService.isValidEmail("user.name+vaccine@gmail.com"));
+        assertTrue(EmailVerificationService.isValidEmail("user@icloud.com"));
+        assertTrue(EmailVerificationService.isValidEmail("tangjinjie@ganlion.cc"));
+        assertTrue(EmailVerificationService.isValidEmail("hr@corp-health.com.cn"));
+        assertTrue(EmailVerificationService.isValidEmail("user@mail.xn--fiqs8s"));
+    }
+
+    @Test
+    void rejectsExpiredCode() {
+        EmailVerificationService shortLived = new EmailVerificationService();
+        ReflectionTestUtils.setField(shortLived, "codeExpireSeconds", 0L);
+        ReflectionTestUtils.setField(shortLived, "resendIntervalSeconds", 0L);
+        ReflectionTestUtils.setField(shortLived, "maxSendsPerHour", 5);
+        ReflectionTestUtils.setField(shortLived, "maxSendsPerIpPerHour", 20);
+
+        String code = shortLived.createCode("expire@qq.com", "10.0.0.1").code();
+        EmailVerificationService.VerifyResult result = shortLived.verifyAndConsume("expire@qq.com", code);
+        assertFalse(result.success());
+        assertTrue(result.message().contains("过期"));
     }
 
     @Test
@@ -101,6 +131,21 @@ class EmailVerificationServiceTest {
         EmailVerificationService.SendCodeResult third = service2.createCode("cap@example.com", "10.0.0.2");
         assertFalse(third.success());
         assertTrue(third.message().contains("发送次数过多"));
+    }
+
+    @Test
+    void capsSendsPerIpPerHour() {
+        EmailVerificationService ipLimited = new EmailVerificationService();
+        ReflectionTestUtils.setField(ipLimited, "codeExpireSeconds", 600L);
+        ReflectionTestUtils.setField(ipLimited, "resendIntervalSeconds", 0L);
+        ReflectionTestUtils.setField(ipLimited, "maxSendsPerHour", 10);
+        ReflectionTestUtils.setField(ipLimited, "maxSendsPerIpPerHour", 2);
+
+        assertTrue(ipLimited.createCode("a@qq.com", "192.168.1.50").success());
+        assertTrue(ipLimited.createCode("b@163.com", "192.168.1.50").success());
+        EmailVerificationService.SendCodeResult third = ipLimited.createCode("c@gmail.com", "192.168.1.50");
+        assertFalse(third.success());
+        assertTrue(third.message().contains("过于频繁"));
     }
 
     @Test

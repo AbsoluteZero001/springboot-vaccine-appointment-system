@@ -1,9 +1,12 @@
 package com.springboot.vaccineappointmentsystem.config;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.env.StandardEnvironment;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -42,5 +45,29 @@ class DotEnvMailEnvironmentPostProcessorTest {
         } finally {
             System.clearProperty("MAIL_HOST");
         }
+    }
+
+    @Test
+    void parsesQuotesInlineCommentsAndBackslashesCorrectly(@TempDir Path tempDir) throws Exception {
+        Path dotEnv = tempDir.resolve(".env");
+        Files.writeString(dotEnv, """
+                # comment
+                DB_HOST=mysql
+                MAIL_HOST="smtp.gmail.com"
+                MAIL_PORT=587
+                MAIL_USERNAME='sender@example.com'
+                MAIL_PASSWORD="ab cd\\ef#1" # inline comment
+                export MAIL_FROM_NAME=疫苗预约系统
+                """, StandardCharsets.UTF_8);
+
+        StandardEnvironment environment = new StandardEnvironment();
+        processor.loadFromFile(environment, dotEnv);
+
+        assertEquals("smtp.gmail.com", environment.getProperty("MAIL_HOST"));
+        assertEquals("587", environment.getProperty("MAIL_PORT"));
+        assertEquals("sender@example.com", environment.getProperty("MAIL_USERNAME"));
+        assertEquals("ab cd\\ef#1", environment.getProperty("MAIL_PASSWORD"));
+        assertEquals("疫苗预约系统", environment.getProperty("MAIL_FROM_NAME"));
+        assertNull(environment.getProperty("DB_HOST"));
     }
 }

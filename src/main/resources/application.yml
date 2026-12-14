@@ -48,9 +48,9 @@ spring:
       max-file-size: 10MB
       max-request-size: 10MB
 
-  # ---- 邮件（注册邮箱验证码）----
-  # 默认按腾讯企业邮（smtp.exmail.qq.com:465/SSL）配置，
-  # QQ 邮箱用 smtp.qq.com、163 邮箱用 smtp.163.com，密码填“客户端授权码”而非登录密码。
+  # ---- 邮件（统一发件服务配置，仅用于系统发件身份认证）----
+  # 注册用户的收件邮箱由接口动态传入，支持 QQ / 163 / 126 / Outlook / Hotmail / Gmail / iCloud 及企业邮箱，无需在此预配置。
+  # 密码请填写发件邮箱的客户端专用密码/授权码，而非登录密码。
   mail:
     host: ${MAIL_HOST:smtp.exmail.qq.com}
     port: ${MAIL_PORT:465}
@@ -60,14 +60,15 @@ spring:
     properties:
       mail:
         smtp:
-          auth: true
+          auth: ${MAIL_SMTP_AUTH:true}
           ssl:
             enable: ${MAIL_SSL_ENABLED:true}
           starttls:
             enable: ${MAIL_STARTTLS_ENABLED:false}
-          connectiontimeout: 5000
-          timeout: 5000
-          writetimeout: 5000
+            required: ${MAIL_STARTTLS_REQUIRED:false}
+          connectiontimeout: ${MAIL_CONNECTION_TIMEOUT:10000}
+          timeout: ${MAIL_TIMEOUT:10000}
+          writetimeout: ${MAIL_WRITE_TIMEOUT:10000}
 
 # ---- 服务端口 ----
 server:
@@ -82,15 +83,24 @@ jwt:
 # ---- 应用 ----
 app:
   upload-dir: ${UPLOAD_DIR:./uploads}
-  # 注册邮箱验证码策略
+  # 注册邮箱验证码策略与发件提供商切换
   mail:
     enabled: ${MAIL_ENABLED:true}
-    from: ${MAIL_FROM:${MAIL_USERNAME:}}
+    provider: ${MAIL_PROVIDER:smtp}                              # 发件提供商：tencent（腾讯云 SES）/ smtp（默认备用）
+    api-key: ${MAIL_API_KEY:}                                    # 邮件服务 API 密钥（腾讯云支持 SecretId:SecretKey 或搭配 MAIL_TENCENT_SECRET_ID）
+    from: ${MAIL_FROM:${MAIL_USERNAME:}}                         # 经过验证的发件人地址
     from-name: ${MAIL_FROM_NAME:疫苗预约系统}
-    code-expire-seconds: ${MAIL_CODE_EXPIRE_SECONDS:600}     # 验证码有效期（秒）
-    resend-interval-seconds: ${MAIL_RESEND_SECONDS:60}       # 同邮箱重发冷却（秒）
-    max-sends-per-hour: ${MAIL_MAX_SENDS_PER_HOUR:5}         # 单邮箱每小时上限
-    max-sends-per-ip-per-hour: ${MAIL_MAX_SENDS_PER_IP:20}   # 单 IP 每小时上限
+    code-expire-seconds: ${MAIL_CODE_EXPIRE_SECONDS:600}         # 验证码有效期（秒）
+    resend-interval-seconds: ${MAIL_RESEND_SECONDS:60}           # 同邮箱重发冷却（秒）
+    max-sends-per-hour: ${MAIL_MAX_SENDS_PER_HOUR:5}             # 单邮箱每小时上限
+    max-sends-per-ip-per-hour: ${MAIL_MAX_SENDS_PER_IP:20}       # 单 IP 每小时上限
+    tencent:
+      secret-id: ${MAIL_TENCENT_SECRET_ID:}                      # 腾讯云 SecretId（可选，也可拼入 MAIL_API_KEY）
+      secret-key: ${MAIL_TENCENT_SECRET_KEY:}                    # 腾讯云 SecretKey（可选，默认回退 MAIL_API_KEY）
+      endpoint: ${MAIL_TENCENT_ENDPOINT:ses.tencentcloudapi.com} # 腾讯云 SES 接入域名
+      region: ${MAIL_TENCENT_REGION:ap-guangzhou}                # 腾讯云 SES 地域（ap-guangzhou / ap-hongkong / ap-singapore）
+      template-id: ${MAIL_TENCENT_TEMPLATE_ID:0}                 # 可选：腾讯云已审核模板 ID（>0 使用模板推送，否则使用 Simple 推送）
+      timeout-ms: ${MAIL_TENCENT_TIMEOUT_MS:10000}               # 腾讯云 API 请求超时（毫秒）
 
 # ---- Swagger / OpenAPI ----
 springdoc:
