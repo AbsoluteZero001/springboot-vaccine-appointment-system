@@ -7,10 +7,12 @@ import com.springboot.vaccineappointmentsystem.entity.SysUser;
 import com.springboot.vaccineappointmentsystem.repository.SecurityAuditLogRepository;
 import com.springboot.vaccineappointmentsystem.repository.SysUserRepository;
 import com.springboot.vaccineappointmentsystem.service.EmailVerificationService;
+import com.springboot.vaccineappointmentsystem.service.FileStorageService;
 import com.springboot.vaccineappointmentsystem.service.MailService;
 import com.springboot.vaccineappointmentsystem.service.security.RateLimitService;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
+import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,6 +24,7 @@ import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
@@ -77,6 +80,9 @@ class AuthSecurityIntegrationTest {
 
     @Autowired
     private RateLimitService rateLimitService;
+
+    @Autowired
+    private FileStorageService fileStorageService;
 
     @MockBean
     private MailService mailService;
@@ -135,6 +141,8 @@ class AuthSecurityIntegrationTest {
                         redisTemplate.delete(keys);
                     }
                 }
+                redisTemplate.delete("rl:mail:global:m");
+                redisTemplate.delete("rl:mail:global:d");
             } catch (Exception ignored) {
             }
         }
@@ -735,6 +743,164 @@ class AuthSecurityIntegrationTest {
             return "PONG".equalsIgnoreCase(conn.ping());
         } catch (Exception e) {
             return false;
+        }
+    }
+
+    @Test
+    void verifiesStatelessBearerAuthNeverIssuesOrAcceptsSessionCookiesAndEnforcesCors() throws Exception {
+        String ip = nextTestIp();
+        String suffix = nextSuffix();
+        String username = "sec_stateless_" + suffix;
+        String email = "stateless_" + suffix + "@qq.com";
+        registerVerifiedUser(username, email, null, "Pass@12345", ip);
+
+        MvcResult loginRes = mockMvc.perform(post("/api/auth/login")
+                        .with(req -> { req.setRemoteAddr(ip); return req; })
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("account", username, "password", "Pass@12345"))))
+                .andExpect(status().isOk())
+                .andExpect(header().doesNotExist("Set-Cookie"))
+                .andReturn();
+        assertNull(loginRes.getRequest().getSession(false), "无状态认证不得创建 HttpSession");
+        long userId = sysUserRepository.findByUsernameIgnoreCase(username).orElseThrow().getId();
+
+        // 仅携带 Cookie（无 Authorization Bearer）访问受保护写/读接口必须被拒绝
+        mockMvc.perform(get("/api/users/" + userId)
+                        .with(req -> { req.setRemoteAddr(ip); return req; })
+                        .cookie(new Cookie("JSESSIONID", "forged-session"), new Cookie("token", "forged-jwt")))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/appointments")
+                        .with(req -> { req.setRemoteAddr(ip); return req; })
+                        .cookie(new Cookie("JSESSIONID", "forged-session"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isUnauthorized());
+
+        // 非信任跨域 Origin 拦截；受信任 Origin 不返回 Allow-Credentials=true
+        mockMvc.perform(options("/api/auth/login")
+                        .with(req -> { req.setRemoteAddr(ip); return req; })
+                        .header("Origin", "https://evil-attacker.example")
+                        .header("Access-Control-Request-Method", "POST"))
+                .andExpect(header().doesNotExist("Access-Control-Allow-Origin"));
+
+        mockMvc.perform(options("/api/auth/login")
+                        .with(req -> { req.setRemoteAddr(ip); return req; })
+                        .header("Origin", "https://vaccine.evezero.cn")
+                        .header("Access-Control-Request-Method", "POST"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Access-Control-Allow-Origin", "https://vaccine.evezero.cn"))
+                .andExpect(header().doesNotExist("Access-Control-Allow-Credentials"));
+    }
+
+    @Test
+    void enforcesSafeAvatarAndVaccineImageUploadAndBlocksTraversalPayloads() throws Exception {
+        String ip = nextTestIp();
+        String suffix = nextSuffix();
+        String username = "sec_upload_" + suffix;
+        String email = "upload_" + suffix + "@qq.com";
+        registerVerifiedUser(username, email, null, "Pass@12345", ip);
+
+        MvcResult userLogin = mockMvc.perform(post("/api/auth/login")
+                        .with(req -> { req.setRemoteAddr(ip); return req; })
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("account", username, "password", "Pass@12345"))))
+                .andExpect(status().isOk())
+                .andReturn();
+        String userToken = objectMapper.readTree(userLogin.getResponse().getContentAsString()).path("data").path("token").asText();
+        long userId = sysUserRepository.findByUsernameIgnoreCase(username).orElseThrow().getId();
+
+        byte[] pngBytes = new byte[]{
+                (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+                0x00, 0x00, 0x00, 0x0D
+        };
+
+        String uploadedAvatarFilename = null;
+        Long tempVaccineId = null;
+        try {
+            // 1. 合法头像上传成功并可通过 /uploads/** 访问
+            MockMultipartFile validAvatar = new MockMultipartFile("file", "avatar.png", "image/png", pngBytes);
+            MvcResult avatarRes = mockMvc.perform(multipart("/api/users/" + userId + "/avatar")
+                            .file(validAvatar)
+                            .with(req -> { req.setRemoteAddr(ip); return req; })
+                            .header("Authorization", "Bearer " + userToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.avatarUrl", org.hamcrest.Matchers.startsWith("/uploads/")))
+                    .andReturn();
+            String avatarUrl = objectMapper.readTree(avatarRes.getResponse().getContentAsString()).path("avatarUrl").asText();
+            assertTrue(avatarUrl.endsWith(".png"));
+            uploadedAvatarFilename = avatarUrl.substring("/uploads/".length());
+
+            mockMvc.perform(get(avatarUrl).with(req -> { req.setRemoteAddr(ip); return req; }))
+                    .andExpect(status().isOk());
+
+            // 2. 路径穿越与 XSS 文件上传被拒绝
+            MockMultipartFile traversalAvatar = new MockMultipartFile("file", "../../evil.png", "image/png", pngBytes);
+            mockMvc.perform(multipart("/api/users/" + userId + "/avatar")
+                            .file(traversalAvatar)
+                            .with(req -> { req.setRemoteAddr(ip); return req; })
+                            .header("Authorization", "Bearer " + userToken))
+                    .andExpect(status().isBadRequest());
+
+            MockMultipartFile svgAvatar = new MockMultipartFile(
+                    "file", "xss.svg", "image/svg+xml", "<svg onload=alert(1)/>".getBytes(StandardCharsets.UTF_8));
+            mockMvc.perform(multipart("/api/users/" + userId + "/avatar")
+                            .file(svgAvatar)
+                            .with(req -> { req.setRemoteAddr(ip); return req; })
+                            .header("Authorization", "Bearer " + userToken))
+                    .andExpect(status().isBadRequest());
+
+            // 3. 管理员疫苗图片安全上传 + 删除联动清理测试
+            MvcResult adminLogin = mockMvc.perform(post("/api/auth/login")
+                            .with(req -> { req.setRemoteAddr(ip); return req; })
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"account\":\"admin\",\"password\":\"admin123\"}"))
+                    .andExpect(status().isOk())
+                    .andReturn();
+            String adminToken = objectMapper.readTree(adminLogin.getResponse().getContentAsString()).path("data").path("token").asText();
+
+            MvcResult createdVacRes = mockMvc.perform(post("/api/vaccines")
+                            .with(req -> { req.setRemoteAddr(ip); return req; })
+                            .header("Authorization", "Bearer " + adminToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of(
+                                    "name", "CI安全测试疫苗_" + suffix,
+                                    "manufacturer", "测试厂商",
+                                    "stockQuantity", 10,
+                                    "available", true))))
+                    .andExpect(status().isCreated())
+                    .andReturn();
+            tempVaccineId = objectMapper.readTree(createdVacRes.getResponse().getContentAsString()).path("id").asLong();
+
+            MockMultipartFile validVacImg = new MockMultipartFile("file", "vaccine.png", "image/png", pngBytes);
+            mockMvc.perform(multipart("/api/vaccines/" + tempVaccineId + "/upload-image")
+                            .file(validVacImg)
+                            .with(req -> { req.setRemoteAddr(ip); return req; })
+                            .header("Authorization", "Bearer " + adminToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.imageUrl", allOf(
+                            org.hamcrest.Matchers.startsWith("/uploads/"),
+                            org.hamcrest.Matchers.endsWith(".png"))));
+
+            mockMvc.perform(multipart("/api/vaccines/" + tempVaccineId + "/upload-image")
+                            .file(traversalAvatar)
+                            .with(req -> { req.setRemoteAddr(ip); return req; })
+                            .header("Authorization", "Bearer " + adminToken))
+                    .andExpect(status().isBadRequest());
+
+            // 清理临时疫苗（同时校验 VaccineServiceImpl 删除本地 /uploads/ 图片不会异常）
+            mockMvc.perform(delete("/api/vaccines/" + tempVaccineId)
+                            .with(req -> { req.setRemoteAddr(ip); return req; })
+                            .header("Authorization", "Bearer " + adminToken))
+                    .andExpect(status().isOk());
+            tempVaccineId = null;
+        } finally {
+            if (uploadedAvatarFilename != null) {
+                try {
+                    fileStorageService.deleteFile(uploadedAvatarFilename);
+                } catch (Exception ignored) {
+                }
+            }
         }
     }
 }

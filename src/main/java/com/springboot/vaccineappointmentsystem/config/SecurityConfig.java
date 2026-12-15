@@ -41,7 +41,8 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
-                // 采用无状态 Authorization Bearer JWT（非 Cookie），免疫传统跨站表单 CSRF
+                // 当前系统完全采用无状态 Authorization Bearer JWT（令牌存放在前端 Authorization 头，不使用 Cookie 或 HttpSession），
+                // JwtAuthenticationFilter 仅从 Authorization 头解析令牌，因此不存在跨站 Cookie 自动携带引发的 CSRF 攻击面。
                 .csrf(AbstractHttpConfigurer::disable)
                 .headers(headers -> headers
                         .contentTypeOptions(org.springframework.security.config.Customizer.withDefaults())
@@ -117,7 +118,8 @@ public class SecurityConfig {
                 "X-Requested-With"
         ));
         configuration.setExposedHeaders(List.of("Authorization", "Retry-After"));
-        configuration.setAllowCredentials(true);
+        // 纯 Authorization Bearer 无状态架构不依赖 Cookie，显式关闭 allowCredentials 以阻断跨站凭据自动附带
+        configuration.setAllowCredentials(false);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", configuration);

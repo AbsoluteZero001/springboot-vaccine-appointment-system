@@ -77,9 +77,9 @@ public class VaccineServiceImpl implements VaccineService {
             String newImageUrl = vaccineDetails.getImageUrl();
             if (!newImageUrl.equals(oldImageUrl)) {
                 // Delete old image file if exists
-                if (oldImageUrl != null) {
+                if (oldImageUrl != null && oldImageUrl.startsWith("/uploads/")) {
                     try {
-                        String oldFilename = oldImageUrl.substring(oldImageUrl.lastIndexOf('/') + 1);
+                        String oldFilename = oldImageUrl.substring("/uploads/".length());
                         fileStorageService.deleteFile(oldFilename);
                     } catch (Exception e) {
                         System.err.println("Failed to delete old image file for vaccine " + id + ": " + e.getMessage());
@@ -119,12 +119,12 @@ public class VaccineServiceImpl implements VaccineService {
     public void deleteVaccine(Long id) {
         Vaccine vaccine = vaccineRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("未找到疫苗，ID: " + id));
-        // Delete associated image file if exists
-        if (vaccine.getImageUrl() != null) {
+        // Delete associated local upload file if exists
+        if (vaccine.getImageUrl() != null && vaccine.getImageUrl().startsWith("/uploads/")) {
             try {
                 // Extract filename from URL (format: /uploads/filename)
                 String imageUrl = vaccine.getImageUrl();
-                String filename = imageUrl.substring(imageUrl.lastIndexOf('/') + 1);
+                String filename = imageUrl.substring("/uploads/".length());
                 fileStorageService.deleteFile(filename);
             } catch (Exception e) {
                 // Log warning but continue with deletion
