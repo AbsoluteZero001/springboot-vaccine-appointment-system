@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
 
@@ -234,8 +235,9 @@ public class SmtpEmailProvider implements EmailProvider {
         return msg.contains("535 ") || msg.contains("534 ") || msg.contains("authentication failed");
     }
 
-    /** 仅用于服务端排查日志，绝不返回给前端，也不打印密码原文。 */
-    private String describeMissingConfig() {
+    /** 返回缺失的 SMTP 配置字段名称（不含任何密码或授权码原文）。 */
+    @Override
+    public List<String> getMissingConfigFields() {
         List<String> missing = new ArrayList<>();
         if (mailSenderProvider.getIfAvailable() == null) {
             missing.add("JavaMailSender");
@@ -252,6 +254,29 @@ public class SmtpEmailProvider implements EmailProvider {
         if (!notBlank(resolveFromAddress())) {
             missing.add("app.mail.from");
         }
+        return List.copyOf(missing);
+    }
+
+    /** 返回脱敏后的 SMTP 配置摘要（绝不输出 MAIL_PASSWORD 原文）。 */
+    @Override
+    public Map<String, Object> getSanitizedConfigSummary() {
+        List<String> missing = getMissingConfigFields();
+        Map<String, Object> summary = new java.util.LinkedHashMap<>();
+        summary.put("provider", PROVIDER_TYPE);
+        summary.put("configured", missing.isEmpty());
+        summary.put("javaMailSenderReady", mailSenderProvider.getIfAvailable() != null);
+        summary.put("hostConfigured", notBlank(smtpHost));
+        summary.put("smtpAuth", smtpAuth);
+        summary.put("usernameConfigured", notBlank(smtpUsername));
+        summary.put("passwordConfigured", notBlank(smtpPassword));
+        summary.put("fromConfigured", notBlank(resolveFromAddress()));
+        summary.put("missingFields", missing);
+        return Collections.unmodifiableMap(summary);
+    }
+
+    /** 仅用于服务端排查日志，绝不返回给前端，也不打印密码原文。 */
+    private String describeMissingConfig() {
+        List<String> missing = getMissingConfigFields();
         return missing.isEmpty() ? "unknown" : String.join(",", missing);
     }
 

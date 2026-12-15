@@ -265,6 +265,36 @@ class TencentCloudEmailProviderTest {
         assertEquals(10, realClient.getClientProfile().getHttpProfile().getWriteTimeout());
     }
 
+    @Test
+    void reportsSanitizedConfigSummaryWithoutLeakingSecretIdOrSecretKey() throws Exception {
+        assertTrue(provider.isConfigured());
+        assertTrue(provider.getMissingConfigFields().isEmpty());
+
+        Map<String, Object> completeSummary = provider.getSanitizedConfigSummary();
+        assertEquals("tencent", completeSummary.get("provider"));
+        assertEquals(Boolean.TRUE, completeSummary.get("configured"));
+        assertEquals(Boolean.TRUE, completeSummary.get("secretIdConfigured"));
+        assertEquals(Boolean.TRUE, completeSummary.get("secretKeyConfigured"));
+        assertEquals("ap-guangzhou", completeSummary.get("region"));
+        assertEquals("ses.tencentcloudapi.com", completeSummary.get("endpoint"));
+        assertEquals(74833L, completeSummary.get("templateId"));
+        String completeJson = OBJECT_MAPPER.writeValueAsString(completeSummary);
+        assertFalse(completeJson.contains(TEST_SECRET_ID), "脱敏配置摘要绝不得暴露 SecretId");
+        assertFalse(completeJson.contains(TEST_SECRET_KEY), "脱敏配置摘要绝不得暴露 SecretKey");
+
+        ReflectionTestUtils.setField(provider, "secretId", "");
+        ReflectionTestUtils.setField(provider, "secretKey", "   ");
+        ReflectionTestUtils.setField(provider, "templateId", 0L);
+
+        assertFalse(provider.isConfigured());
+        assertEquals(List.of("secretId", "secretKey", "templateId"), provider.getMissingConfigFields());
+        Map<String, Object> incompleteSummary = provider.getSanitizedConfigSummary();
+        assertEquals(Boolean.FALSE, incompleteSummary.get("configured"));
+        assertEquals(Boolean.FALSE, incompleteSummary.get("secretIdConfigured"));
+        assertEquals(Boolean.FALSE, incompleteSummary.get("secretKeyConfigured"));
+        assertEquals(Boolean.FALSE, incompleteSummary.get("templateIdConfigured"));
+    }
+
     private record ClientParams(
             String secretId,
             String secretKey,

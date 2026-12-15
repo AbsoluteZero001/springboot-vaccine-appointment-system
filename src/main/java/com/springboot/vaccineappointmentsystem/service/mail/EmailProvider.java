@@ -1,5 +1,8 @@
 package com.springboot.vaccineappointmentsystem.service.mail;
 
+import java.util.List;
+import java.util.Map;
+
 /**
  * 统一邮件发送服务提供商接口。
  *
@@ -18,6 +21,24 @@ public interface EmailProvider {
 
     /** 系统发件配置（凭据、发件人等）是否完整可用。 */
     boolean isConfigured();
+
+    /**
+     * 返回缺失或不合法的配置字段名称列表（绝不包含密钥或密码原文）。
+     */
+    default List<String> getMissingConfigFields() {
+        return List.of();
+    }
+
+    /**
+     * 返回脱敏后的配置完整性摘要（仅状态布尔值与非敏感发件元数据，绝不包含密钥、授权码或密码原文）。
+     */
+    default Map<String, Object> getSanitizedConfigSummary() {
+        return Map.of(
+                "provider", getProviderType(),
+                "configured", isConfigured(),
+                "missingFields", getMissingConfigFields()
+        );
+    }
 
     /**
      * 使用系统统一发件身份向动态收件人发送邮件。

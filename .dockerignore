@@ -39,10 +39,23 @@ uploads/
 .DS_Store
 Thumbs.db
 
-# Env (sensitive)
+# Env & local configs (sensitive - never copy into backend/frontend Docker images)
 .env
+.env.*
 .env.local
 .env.*.local
+frontend/.env
+frontend/.env.*
+release/
+logs/
+*.log
+src/main/resources/application-local.yml
+src/main/resources/application-*.yml
+!src/main/resources/application.yml
+!src/main/resources/application-dev.yml
+!src/main/resources/application-prod.yml
+src/main/resources/application-*.properties
+!src/main/resources/application.properties
 
 # Docs
 *.md

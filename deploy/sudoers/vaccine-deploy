@@ -1,0 +1,10 @@
+# /etc/sudoers.d/vaccine-deploy （使用 sudo install -o root -g root -m 0440 安装并以 sudo visudo -cf 校验）
+# 安全策略：
+# - 仅针对独立 drop-in 文件 /etc/sudoers.d/vaccine-deploy，绝不修改 ColorVision、Lemongo、HouseMarket 既有部署权限
+# - deploy 用户只能无额外参数执行固定 deploy.sh 与固定 vaccine-env-sync.py
+# - 禁止 NOPASSWD: ALL，禁止无限制 python3 及 python3 -c
+# - deploy.sh 与 /usr/local/sbin/vaccine-env-sync.py 均由 root:root 所有且仅 root 可写，deploy 用户不可修改
+
+Defaults:deploy !requiretty
+deploy ALL=(root) NOPASSWD: /opt/evezero/projects/vaccine-appointment-system/deploy.sh ""
+deploy ALL=(root) NOPASSWD: /usr/bin/python3 /usr/local/sbin/vaccine-env-sync.py ""

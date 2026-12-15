@@ -1,27 +1,202 @@
 name: Deploy Vaccine Appointment System
 
 on:
-  push:
+  workflow_run:
+    workflows:
+      - Industrial Java CI/CD Pipeline
+    types:
+      - completed
     branches:
       - main
   workflow_dispatch:
 
 concurrency:
-  group: vaccine-production
+  group: vaccine-appointment-production
   cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
-  build-and-deploy:
-    name: Build and Deploy
+  # ============================================================
+  # 1. Verify Security & CI Gates（必须等待全部前置安全检查与 CI 通过）
+  # ============================================================
+  verify-security-gates:
+    name: Verify Security & CI Gates
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      target_sha: ${{ steps.gate-check.outputs.target_sha }}
+    steps:
+      - name: Verify Industrial Java CI/CD Pipeline passed for exact commit
+        id: gate-check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          GITHUB_REF: ${{ github.ref }}
+          DISPATCH_SHA: ${{ github.sha }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion || '' }}
+          RUN_EVENT: ${{ github.event.workflow_run.event || '' }}
+          RUN_BRANCH: ${{ github.event.workflow_run.head_branch || '' }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha || '' }}
+          RUN_ID: ${{ github.event.workflow_run.id || '' }}
+          RUN_WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id || '' }}
+          RUN_PATH: ${{ github.event.workflow_run.path || '' }}
+          RUN_REPO: ${{ github.event.workflow_run.repository.full_name || '' }}
+          RUN_HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name || '' }}
+          RUN_NAME: ${{ github.event.workflow_run.name || '' }}
+        run: |
+          set -euo pipefail
+          python3 - << 'PYEOF'
+          import json
+          import os
+          import re
+          import sys
+          import urllib.request
 
-    # ============================================================
-    # CI MySQL
-    # 仅用于 GitHub Actions 测试，与生产数据库隔离
-    # ============================================================
+          token = os.environ["GH_TOKEN"]
+          repo = os.environ["REPO"]
+          event_name = os.environ["EVENT_NAME"]
+          expected_repo = "AbsoluteZero001/springboot-vaccine-appointment-system"
+          allowed_workflow_id = 361038024
+          allowed_workflow_path = ".github/workflows/ci-cd.yml"
+          allowed_workflow_name = "Industrial Java CI/CD Pipeline"
+          allowed_upstream_events = ("push", "workflow_dispatch")
+          required_jobs = {
+              "Fast Check",
+              "Secret Scan",
+              "OWASP Dependency Check",
+              "CodeQL Analysis (java)",
+              "Deployment Script Security Tests",
+              "Build & Test",
+              "Docker Build",
+          }
+
+          if repo != expected_repo:
+              print(f"ERROR: Refusing deployment from unauthorized repository '{repo}' (expected '{expected_repo}').", file=sys.stderr)
+              sys.exit(1)
+
+          def gh_get(path: str):
+              req = urllib.request.Request(
+                  f"https://api.github.com{path}",
+                  headers={
+                      "Authorization": f"Bearer {token}",
+                      "Accept": "application/vnd.github+json",
+                      "X-GitHub-Api-Version": "2022-11-28",
+                  },
+              )
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  return json.loads(resp.read().decode("utf-8"))
+
+          def fail(msg: str) -> None:
+              print(f"ERROR: {msg}", file=sys.stderr)
+              sys.exit(1)
+
+          def validate_run_record(run_obj: dict, *, expected_sha: str = "") -> str:
+              if run_obj.get("workflow_id") != allowed_workflow_id:
+                  fail(f"Upstream workflow_id={run_obj.get('workflow_id')} does not match whitelist {allowed_workflow_id}.")
+              if run_obj.get("path") != allowed_workflow_path:
+                  fail(f"Upstream workflow path={run_obj.get('path')} does not match whitelist '{allowed_workflow_path}'.")
+              if run_obj.get("name") != allowed_workflow_name:
+                  fail(f"Upstream workflow name={run_obj.get('name')} does not match '{allowed_workflow_name}'.")
+              if (run_obj.get("repository") or {}).get("full_name") != expected_repo:
+                  fail(f"Upstream repository={(run_obj.get('repository') or {}).get('full_name')} does not match '{expected_repo}'.")
+              if (run_obj.get("head_repository") or {}).get("full_name") != expected_repo:
+                  fail(f"Upstream head_repository={(run_obj.get('head_repository') or {}).get('full_name')} does not match '{expected_repo}'.")
+              if run_obj.get("head_branch") != "main":
+                  fail(f"Upstream head_branch={run_obj.get('head_branch')} must be 'main'.")
+              if run_obj.get("event") not in allowed_upstream_events:
+                  fail(f"Upstream event={run_obj.get('event')} is not in {allowed_upstream_events}.")
+              if run_obj.get("status") != "completed" or run_obj.get("conclusion") != "success":
+                  fail(f"Upstream workflow run {run_obj.get('id')} status={run_obj.get('status')} conclusion={run_obj.get('conclusion')}.")
+              head_sha = (run_obj.get("head_sha") or "").strip().lower()
+              if not re.fullmatch(r"[0-9a-f]{40}", head_sha):
+                  fail(f"Upstream head_sha='{head_sha}' is invalid.")
+              if expected_sha and head_sha != expected_sha.strip().lower():
+                  fail(f"Upstream head_sha={head_sha} does not match expected commit {expected_sha}.")
+              return head_sha
+
+          if event_name == "workflow_run":
+              run_event = os.environ.get("RUN_EVENT", "").strip()
+              if run_event == "pull_request" or run_event not in allowed_upstream_events:
+                  fail(f"Refusing workflow_run from disallowed upstream event '{run_event}'.")
+              if os.environ.get("RUN_REPO", "").strip() != expected_repo:
+                  fail(f"Refusing workflow_run from unauthorized repository '{os.environ.get('RUN_REPO', '')}'.")
+              if os.environ.get("RUN_HEAD_REPO", "").strip() != expected_repo:
+                  fail(f"Refusing workflow_run from fork/head repository '{os.environ.get('RUN_HEAD_REPO', '')}'.")
+              if os.environ.get("RUN_WORKFLOW_ID", "").strip() != str(allowed_workflow_id):
+                  fail(f"Refusing workflow_run with workflow_id '{os.environ.get('RUN_WORKFLOW_ID', '')}'.")
+              if os.environ.get("RUN_PATH", "").strip() != allowed_workflow_path:
+                  fail(f"Refusing workflow_run with path '{os.environ.get('RUN_PATH', '')}'.")
+              if os.environ.get("RUN_NAME", "").strip() != allowed_workflow_name:
+                  fail(f"Refusing workflow_run with name '{os.environ.get('RUN_NAME', '')}'.")
+              if os.environ.get("RUN_BRANCH", "").strip() != "main":
+                  fail(f"Refusing non-main branch: {os.environ.get('RUN_BRANCH', '')}")
+              if os.environ.get("RUN_CONCLUSION", "").strip() != "success":
+                  fail(f"Upstream CI/CD workflow concluded '{os.environ.get('RUN_CONCLUSION', '')}', not 'success'.")
+              run_id = os.environ.get("RUN_ID", "").strip()
+              if not re.fullmatch(r"[0-9]+", run_id):
+                  fail(f"Invalid RUN_ID '{run_id}'.")
+              run_sha = os.environ.get("RUN_SHA", "").strip().lower()
+              run_obj = gh_get(f"/repos/{repo}/actions/runs/{run_id}")
+              target_sha = validate_run_record(run_obj, expected_sha=run_sha)
+          elif event_name == "workflow_dispatch":
+              if os.environ.get("GITHUB_REF", "").strip() != "refs/heads/main":
+                  fail(f"workflow_dispatch must target refs/heads/main, got '{os.environ.get('GITHUB_REF', '')}'.")
+              target_sha = os.environ["DISPATCH_SHA"].strip().lower()
+              if not re.fullmatch(r"[0-9a-f]{40}", target_sha):
+                  fail(f"Invalid DISPATCH_SHA '{target_sha}'.")
+              runs_data = gh_get(f"/repos/{repo}/actions/runs?head_sha={target_sha}&branch=main&per_page=50")
+              matching = [
+                  r for r in runs_data.get("workflow_runs", [])
+                  if r.get("workflow_id") == allowed_workflow_id
+                  and r.get("path") == allowed_workflow_path
+                  and r.get("name") == allowed_workflow_name
+                  and (r.get("repository") or {}).get("full_name") == expected_repo
+                  and (r.get("head_repository") or {}).get("full_name") == expected_repo
+                  and r.get("head_branch") == "main"
+                  and (r.get("head_sha") or "").lower() == target_sha
+                  and r.get("event") in allowed_upstream_events
+              ]
+              if not matching:
+                  fail(f"No whitelisted Industrial Java CI/CD Pipeline run found for commit {target_sha} on main.")
+              matching.sort(key=lambda r: r.get("run_number", 0), reverse=True)
+              latest_run = matching[0]
+              validate_run_record(latest_run, expected_sha=target_sha)
+              run_id = str(latest_run["id"])
+          else:
+              fail(f"Unsupported deployment trigger event '{event_name}'.")
+
+          jobs_data = gh_get(f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100")
+          job_conclusions = {j["name"]: j.get("conclusion") for j in jobs_data.get("jobs", [])}
+          failed_or_missing = [
+              name for name in sorted(required_jobs)
+              if job_conclusions.get(name) != "success"
+          ]
+          if failed_or_missing:
+              fail(
+                  f"Required security/CI checks did not all pass for run {run_id}: "
+                  + ", ".join(f"{n}={job_conclusions.get(n)}" for n in failed_or_missing)
+              )
+
+          print(f"All required security/CI gates verified PASSED for commit {target_sha} (run {run_id}).")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"target_sha={target_sha}\n")
+          PYEOF
+
+  # ============================================================
+  # 2. Build & Test（严格隔离，禁止绑定 production Environment 或读取任何生产密钥）
+  # ============================================================
+  build-and-test:
+    name: Build and Test
+    runs-on: ubuntu-latest
+    needs: verify-security-gates
+    permissions:
+      contents: read
+
     services:
       mysql:
         image: mysql:8.0
@@ -36,84 +211,99 @@ jobs:
           --health-cmd="mysqladmin ping -h 127.0.0.1 -u root -proot"
           --health-interval=10s
           --health-timeout=5s
+          --health-retries=12
+          --health-start-period=20s
+
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
           --health-retries=10
 
-    # ============================================================
-    # CI Test Environment
-    # 仅影响 GitHub Actions Runner
-    # ============================================================
     env:
       SPRING_PROFILES_ACTIVE: test
-
       DB_HOST: 127.0.0.1
       DB_PORT: "3306"
-
       MYSQL_DATABASE: vaccine_appointment_db
       MYSQL_USER: vaccine_test
       MYSQL_PASSWORD: vaccine_test
-
       SPRING_JPA_HIBERNATE_DDL_AUTO: create-drop
-      SPRING_CACHE_TYPE: simple
-
       REDIS_HOST: 127.0.0.1
       REDIS_PORT: "6379"
       REDIS_PASSWORD: ""
-
       JWT_SECRET: ci-only-jwt-secret-0123456789-abcdefghijklmnopqrstuvwxyz-ABCDEFGHIJKLMNOPQRSTUVWXYZ
-
       UPLOAD_DIR: /tmp/vaccine-appointment-system/uploads
-
       APP_PORT: "8080"
+      TEST_REQUIRE_REDIS: "true"
 
     steps:
-      # ==========================================================
-      # Checkout
-      # ==========================================================
-      - name: Checkout repository
+      - name: Checkout exact verified commit
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.verify-security-gates.outputs.target_sha }}
 
-      # ==========================================================
-      # Java / Maven
-      # ==========================================================
       - name: Setup Java 17
         uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
           cache: maven
+          cache-dependency-path: pom.xml
 
-      - name: Make Maven Wrapper executable
-        run: chmod +x mvnw
-
-      - name: Show Java and Maven versions
-        run: |
-          java -version
-          ./mvnw --version
-
-      - name: Prepare CI upload directory
+      - name: Wait for CI MySQL and Redis readiness
         run: |
           mkdir -p "$UPLOAD_DIR"
-          ls -ld "$UPLOAD_DIR"
+          python3 - << 'EOF'
+          import socket, time
+
+          def wait_tcp(host, port, name, timeout_sec=60):
+              deadline = time.time() + timeout_sec
+              while time.time() < deadline:
+                  try:
+                      with socket.create_connection((host, port), timeout=3) as s:
+                          if port == 6379:
+                              s.sendall(b"*1\r\n$4\r\nPING\r\n")
+                              resp = s.recv(16)
+                              if not resp.startswith(b"+PONG"):
+                                  raise RuntimeError(f"Unexpected Redis PING response: {resp!r}")
+                          else:
+                              banner = s.recv(64)
+                              if not banner:
+                                  raise RuntimeError("Empty MySQL greeting")
+                          print(f"{name} ready at {host}:{port}")
+                          return
+                  except Exception:
+                      time.sleep(2)
+              raise TimeoutError(f"Timed out waiting for {name} at {host}:{port}")
+
+          wait_tcp("127.0.0.1", 3306, "MySQL 8.0")
+          wait_tcp("127.0.0.1", 6379, "Redis 7")
+          EOF
 
       - name: Build and test backend
         run: |
           set -euo pipefail
-          ./mvnw --batch-mode --no-transfer-progress clean verify
+          chmod +x mvnw .github/scripts/mvn-retry.sh
+          .github/scripts/mvn-retry.sh ./mvnw -B -ntp clean verify
 
-      # ==========================================================
-      # Node.js / Vue
-      # ==========================================================
+      - name: Upload Surefire test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: surefire-reports
+          path: target/surefire-reports/**
+          if-no-files-found: ignore
+
       - name: Setup Node.js 24
         uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-
-      - name: Show Node and npm versions
-        run: |
-          node --version
-          npm --version
 
       - name: Install frontend dependencies
         working-directory: frontend
@@ -123,164 +313,177 @@ jobs:
         working-directory: frontend
         env:
           VITE_OUT_DIR: dist
-        run: |
-          set -euo pipefail
-          npm run build
+        run: npm run build
 
-      - name: Verify frontend build
-        run: |
-          set -euo pipefail
-
-          if [ ! -f frontend/dist/index.html ]; then
-            echo "ERROR: frontend/dist/index.html not found."
-            exit 1
-          fi
-
-          echo "===== Frontend build ====="
-
-          find frontend/dist \
-            -maxdepth 2 \
-            -type f \
-            | head -50
-
-      # ==========================================================
-      # Prepare Deployment Artifacts
-      # ==========================================================
-      - name: Prepare deployment artifacts
+      - name: Verify and package deployment artifacts
         shell: bash
         run: |
           set -euo pipefail
-
           rm -rf deploy-out
           mkdir -p deploy-out
 
-          echo "===== Backend JAR candidates ====="
-
-          find target \
-            -maxdepth 1 \
-            -type f \
-            -name '*.jar' \
-            -print
-
-          JAR_FILE="$(find target \
-            -maxdepth 1 \
-            -type f \
-            -name '*.jar' \
-            ! -name '*.original' \
-            ! -name '*-sources.jar' \
-            ! -name '*-javadoc.jar' \
-            -print \
-            -quit)"
-
-          if [ -z "$JAR_FILE" ]; then
-            echo "ERROR: Spring Boot executable JAR not found."
+          JAR_FILE="$(find target -maxdepth 1 -type f -name '*.jar' ! -name '*.original' ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)"
+          if [ -z "$JAR_FILE" ] || [ ! -s "$JAR_FILE" ]; then
+            echo "ERROR: Spring Boot executable JAR not found or empty."
             exit 1
           fi
-
-          if [ ! -s "$JAR_FILE" ]; then
-            echo "ERROR: Spring Boot JAR is empty."
-            exit 1
-          fi
-
           if [ ! -f frontend/dist/index.html ]; then
             echo "ERROR: frontend/dist/index.html not found."
             exit 1
           fi
 
-          echo
-          echo "Using backend JAR:"
-          echo "$JAR_FILE"
+          cp "$JAR_FILE" deploy-out/vaccine-appointment-system.jar
+          tar -C frontend/dist -czf deploy-out/frontend-dist.tar.gz .
 
-          cp \
-            "$JAR_FILE" \
-            deploy-out/vaccine-appointment-system.jar
+          (
+            cd deploy-out
+            sha256sum vaccine-appointment-system.jar frontend-dist.tar.gz > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
 
-          tar \
-            -C frontend/dist \
-            -czf deploy-out/frontend-dist.tar.gz \
-            .
+      - name: Upload deployment artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: production-deploy-bundle
+          path: deploy-out/*
+          retention-days: 1
 
+  # ============================================================
+  # 3. Deploy Production（仅绑定 production Environment，仅传输 JSON 至固定 root 辅助程序）
+  # ============================================================
+  deploy-production:
+    name: Deploy Production
+    runs-on: ubuntu-latest
+    needs: [verify-security-gates, build-and-test]
+    # 默认未设置或为 false 时禁止生产部署；管理员需显式设置 Repository Variable PRODUCTION_DEPLOY_ENABLED=true 才会开启
+    if: ${{ needs.verify-security-gates.result == 'success' && needs.build-and-test.result == 'success' && vars.PRODUCTION_DEPLOY_ENABLED == 'true' }}
+    environment: production
+    permissions:
+      contents: read
+
+    steps:
+      - name: Enforce PRODUCTION_DEPLOY_ENABLED kill-switch
+        env:
+          PRODUCTION_DEPLOY_ENABLED: ${{ vars.PRODUCTION_DEPLOY_ENABLED || 'false' }}
+        run: |
+          if [ "${PRODUCTION_DEPLOY_ENABLED,,}" != "true" ]; then
+            echo "ERROR: PRODUCTION_DEPLOY_ENABLED is '${PRODUCTION_DEPLOY_ENABLED}' (must be 'true'). Production deploy aborted." >&2
+            exit 1
+          fi
+
+      - name: Download verified deployment artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: production-deploy-bundle
+          path: deploy-out
+
+      - name: Verify local bundle checksums
+        run: |
+          set -euo pipefail
           cd deploy-out
-
-          sha256sum \
-            vaccine-appointment-system.jar \
-            frontend-dist.tar.gz \
-            > SHA256SUMS.txt
-
-          echo
-          echo "===== Deployment artifacts ====="
-          ls -lah
-
-          echo
-          echo "===== SHA256 ====="
-          cat SHA256SUMS.txt
-
-          echo
-          echo "===== Verify SHA256 ====="
           sha256sum -c SHA256SUMS.txt
 
-      # ==========================================================
-      # Validate Deployment Secrets
-      # ==========================================================
-      - name: Validate deployment secrets
+      - name: Validate deployment, host key pinning, and production secrets
         shell: bash
         env:
           SSH_PRIVATE_KEY: ${{ secrets.ECS_SSH_KEY }}
           ECS_HOST: ${{ secrets.ECS_HOST }}
           ECS_PORT: ${{ secrets.ECS_PORT }}
           ECS_USER: ${{ secrets.ECS_USER }}
+          ECS_SSH_KNOWN_HOSTS: ${{ secrets.ECS_SSH_KNOWN_HOSTS || vars.ECS_SSH_KNOWN_HOSTS || '' }}
+          MAIL_ENABLED: ${{ secrets.MAIL_ENABLED || vars.MAIL_ENABLED || 'true' }}
+          MAIL_PROVIDER: ${{ secrets.MAIL_PROVIDER || vars.MAIL_PROVIDER || 'tencent' }}
+          TENCENT_SES_SECRET_ID: ${{ secrets.TENCENT_SES_SECRET_ID || '' }}
+          TENCENT_SES_SECRET_KEY: ${{ secrets.TENCENT_SES_SECRET_KEY || '' }}
+          CI_ARTIFACT_SIGNING_PRIVATE_KEY: ${{ secrets.CI_ARTIFACT_SIGNING_PRIVATE_KEY || '' }}
         run: |
           set -euo pipefail
-
           : "${SSH_PRIVATE_KEY:?ECS_SSH_KEY is not configured}"
           : "${ECS_HOST:?ECS_HOST is not configured}"
           : "${ECS_PORT:?ECS_PORT is not configured}"
           : "${ECS_USER:?ECS_USER is not configured}"
+          : "${ECS_SSH_KNOWN_HOSTS:?ECS_SSH_KNOWN_HOSTS must be pinned in GitHub Secrets/Variables (dynamic ssh-keyscan disabled)}"
+          : "${CI_ARTIFACT_SIGNING_PRIVATE_KEY:?CI_ARTIFACT_SIGNING_PRIVATE_KEY is not configured in production Environment}"
 
-          if ! [[ "$ECS_PORT" =~ ^[0-9]+$ ]]; then
-            echo "ERROR: ECS_PORT must be numeric."
+          if ! [[ "$ECS_PORT" =~ ^[0-9]+$ ]] || [ "$ECS_PORT" -lt 1 ] || [ "$ECS_PORT" -gt 65535 ]; then
+            echo "ERROR: ECS_PORT must be numeric and between 1 and 65535."
             exit 1
           fi
 
-          if [ "$ECS_PORT" -lt 1 ] || [ "$ECS_PORT" -gt 65535 ]; then
-            echo "ERROR: ECS_PORT must be between 1 and 65535."
-            exit 1
-          fi
+          python3 - << 'PYEOF'
+          import os, sys
 
-          echo "Deployment secrets validation passed."
+          placeholders = ("dummy-", "your-", "change-me", "替换为", "example")
 
-      # ==========================================================
-      # SSH Configuration
-      # ==========================================================
-      - name: Configure SSH
+          def check_secret_value(name: str, val: str):
+              if not val.strip():
+                  print(f"ERROR: GitHub production Environment secret {name} is missing or empty.", file=sys.stderr)
+                  sys.exit(1)
+              if "\n" in val or "\r" in val or "\x00" in val:
+                  print(f"ERROR: {name} contains illegal control or newline characters.", file=sys.stderr)
+                  sys.exit(1)
+              if any(ch.isspace() for ch in val.strip()):
+                  print(f"ERROR: {name} must not contain whitespace.", file=sys.stderr)
+                  sys.exit(1)
+              lower = val.strip().lower()
+              if any(p in lower for p in placeholders):
+                  print(f"ERROR: {name} appears to be a placeholder value.", file=sys.stderr)
+                  sys.exit(1)
+
+          mail_enabled = os.environ.get("MAIL_ENABLED", "true").strip().lower()
+          if mail_enabled != "true":
+              print("ERROR: MAIL_ENABLED must be 'true' for production Tencent SES deployment.", file=sys.stderr)
+              sys.exit(1)
+
+          provider = os.environ.get("MAIL_PROVIDER", "tencent").strip().lower()
+          if provider != "tencent":
+              print("ERROR: MAIL_PROVIDER must be 'tencent' for production Tencent SES deployment.", file=sys.stderr)
+              sys.exit(1)
+
+          sid = os.environ.get("TENCENT_SES_SECRET_ID", "")
+          skey = os.environ.get("TENCENT_SES_SECRET_KEY", "")
+          check_secret_value("TENCENT_SES_SECRET_ID", sid)
+          check_secret_value("TENCENT_SES_SECRET_KEY", skey)
+
+          signing_key = os.environ.get("CI_ARTIFACT_SIGNING_PRIVATE_KEY", "")
+          if "BEGIN PRIVATE KEY" not in signing_key and "BEGIN ENCRYPTED PRIVATE KEY" not in signing_key:
+              print("ERROR: CI_ARTIFACT_SIGNING_PRIVATE_KEY must be a PKCS#8 Ed25519 PEM private key.", file=sys.stderr)
+              sys.exit(1)
+
+          print("Deployment SSH secrets, pinned host key presence, SES secrets, and Ed25519 signing key PASSED.")
+          PYEOF
+
+      - name: Configure SSH with pinned known_hosts
         shell: bash
         env:
           SSH_PRIVATE_KEY: ${{ secrets.ECS_SSH_KEY }}
           ECS_HOST: ${{ secrets.ECS_HOST }}
           ECS_PORT: ${{ secrets.ECS_PORT }}
+          ECS_SSH_KNOWN_HOSTS: ${{ secrets.ECS_SSH_KNOWN_HOSTS || vars.ECS_SSH_KNOWN_HOSTS || '' }}
         run: |
           set -euo pipefail
-
+          umask 077
           mkdir -p ~/.ssh
-
-          printf '%s\n' "$SSH_PRIVATE_KEY" \
-            | tr -d '\r' \
-            > ~/.ssh/id_ed25519
-
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
 
-          touch ~/.ssh/known_hosts
-
-          ssh-keyscan \
-            -p "$ECS_PORT" \
-            -H "$ECS_HOST" \
-            >> ~/.ssh/known_hosts
-
+          printf '%s\n' "$ECS_SSH_KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
-      # ==========================================================
-      # SSH Connection Test
-      # ==========================================================
+          # 校验固定 Host Key 格式与匹配项（禁止每次动态 ssh-keyscan）
+          ssh-keygen -l -f ~/.ssh/known_hosts >/dev/null
+          if [ "$ECS_PORT" -eq 22 ]; then
+            TARGET_HOST_PATTERN="$ECS_HOST"
+          else
+            TARGET_HOST_PATTERN="[$ECS_HOST]:$ECS_PORT"
+          fi
+          if ! ssh-keygen -F "$TARGET_HOST_PATTERN" -f ~/.ssh/known_hosts >/dev/null 2>&1 \
+             && ! ssh-keygen -F "$ECS_HOST" -f ~/.ssh/known_hosts >/dev/null 2>&1; then
+            echo "ERROR: ECS_SSH_KNOWN_HOSTS does not contain a matching entry for $TARGET_HOST_PATTERN." >&2
+            exit 1
+          fi
+          echo "Pinned SSH host key verified for $TARGET_HOST_PATTERN."
+
       - name: Test SSH connection
         shell: bash
         env:
@@ -289,18 +492,139 @@ jobs:
           ECS_USER: ${{ secrets.ECS_USER }}
         run: |
           set -euo pipefail
-
-          ssh \
-            -i ~/.ssh/id_ed25519 \
-            -p "$ECS_PORT" \
+          ssh -i ~/.ssh/id_ed25519 -p "$ECS_PORT" \
             -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile=~/.ssh/known_hosts \
             -o ConnectTimeout=10 \
-            "$ECS_USER@$ECS_HOST" \
-            "echo 'SSH connection OK'"
+            "$ECS_USER@$ECS_HOST" "echo 'SSH connection OK (pinned host key verified)'"
 
-      # ==========================================================
-      # Prepare Remote Incoming Directory
-      # ==========================================================
+      - name: Sync SES secrets and Ed25519-signed CI manifest via JSON STDIN
+        shell: bash
+        env:
+          ECS_HOST: ${{ secrets.ECS_HOST }}
+          ECS_PORT: ${{ secrets.ECS_PORT }}
+          ECS_USER: ${{ secrets.ECS_USER }}
+          MAIL_ENABLED: ${{ secrets.MAIL_ENABLED || vars.MAIL_ENABLED || 'true' }}
+          MAIL_PROVIDER: ${{ secrets.MAIL_PROVIDER || vars.MAIL_PROVIDER || 'tencent' }}
+          TENCENT_SES_SECRET_ID: ${{ secrets.TENCENT_SES_SECRET_ID || '' }}
+          TENCENT_SES_SECRET_KEY: ${{ secrets.TENCENT_SES_SECRET_KEY || '' }}
+          TENCENT_SES_REGION: ${{ secrets.TENCENT_SES_REGION || vars.TENCENT_SES_REGION || '' }}
+          TENCENT_SES_ENDPOINT: ${{ secrets.TENCENT_SES_ENDPOINT || vars.TENCENT_SES_ENDPOINT || '' }}
+          TENCENT_SES_FROM: ${{ secrets.TENCENT_SES_FROM || vars.TENCENT_SES_FROM || '' }}
+          TENCENT_SES_FROM_NAME: ${{ secrets.TENCENT_SES_FROM_NAME || vars.TENCENT_SES_FROM_NAME || '' }}
+          TENCENT_SES_TEMPLATE_ID: ${{ secrets.TENCENT_SES_TEMPLATE_ID || vars.TENCENT_SES_TEMPLATE_ID || '' }}
+          CI_ARTIFACT_SIGNING_PRIVATE_KEY: ${{ secrets.CI_ARTIFACT_SIGNING_PRIVATE_KEY || '' }}
+          TARGET_REPOSITORY: ${{ github.repository }}
+          TARGET_COMMIT_SHA: ${{ needs.verify-security-gates.outputs.target_sha }}
+          WORKFLOW_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # 仅经内核管道和加密 SSH STDIN 传输纯 JSON（含邮箱配置与 Ed25519 签名的 CI 制品清单），绝不传输 Python 源码或签名私钥
+          python3 - << 'PYEOF' | ssh -i ~/.ssh/id_ed25519 -p "$ECS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts "$ECS_USER@$ECS_HOST" "sudo -n /usr/bin/python3 /usr/local/sbin/vaccine-env-sync.py"
+          import base64
+          import hashlib
+          import json
+          import os
+          import secrets
+          import subprocess
+          import tempfile
+          import time
+
+          def file_sha256(path: str) -> str:
+              h = hashlib.sha256()
+              with open(path, "rb") as fh:
+                  for chunk in iter(lambda: fh.read(65536), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          def canonical_updates_sha256(upd: dict) -> str:
+              canonical_json = json.dumps(
+                  upd,
+                  sort_keys=True,
+                  separators=(",", ":"),
+                  ensure_ascii=True,
+              ).encode("utf-8")
+              return hashlib.sha256(canonical_json).hexdigest()
+
+          def canonical_bytes(m: dict) -> bytes:
+              lines = [
+                  "vaccine-ci-manifest-v1",
+                  f"repository={m['repository']}",
+                  f"commitSha={m['commitSha']}",
+                  f"workflowRunId={m['workflowRunId']}",
+                  f"jarSha256={m['jarSha256']}",
+                  f"frontendSha256={m['frontendSha256']}",
+                  f"updatesSha256={m['updatesSha256']}",
+                  f"issuedAt={m['issuedAt']}",
+                  f"expiresAt={m['expiresAt']}",
+                  f"nonce={m['nonce']}",
+              ]
+              return ("\n".join(lines) + "\n").encode("utf-8")
+
+          def sign_ed25519(priv_pem: str, msg: bytes) -> str:
+              pem_bytes = (priv_pem.replace("\r\n", "\n").strip() + "\n").encode("utf-8")
+              try:
+                  from cryptography.hazmat.primitives import serialization
+                  from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+                  key = serialization.load_pem_private_key(pem_bytes, password=None)
+                  if not isinstance(key, Ed25519PrivateKey):
+                      raise ValueError("CI_ARTIFACT_SIGNING_PRIVATE_KEY is not an Ed25519 private key.")
+                  sig = key.sign(msg)
+                  return base64.b64encode(sig).decode("ascii")
+              except ImportError:
+                  with tempfile.TemporaryDirectory() as tmpdir:
+                      key_path = os.path.join(tmpdir, "sign.pem")
+                      msg_path = os.path.join(tmpdir, "msg.bin")
+                      sig_path = os.path.join(tmpdir, "sig.bin")
+                      fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                      with os.fdopen(fd, "wb") as kfh:
+                          kfh.write(pem_bytes)
+                      with open(msg_path, "wb") as mfh:
+                          mfh.write(msg)
+                      subprocess.run(
+                          ["openssl", "pkeyutl", "-sign", "-inkey", key_path, "-rawin", "-in", msg_path, "-out", sig_path],
+                          check=True,
+                      )
+                      with open(sig_path, "rb") as sfh:
+                          return base64.b64encode(sfh.read()).decode("ascii")
+
+          keys = (
+              "MAIL_ENABLED",
+              "MAIL_PROVIDER",
+              "TENCENT_SES_SECRET_ID",
+              "TENCENT_SES_SECRET_KEY",
+              "TENCENT_SES_REGION",
+              "TENCENT_SES_ENDPOINT",
+              "TENCENT_SES_FROM",
+              "TENCENT_SES_FROM_NAME",
+              "TENCENT_SES_TEMPLATE_ID",
+          )
+          updates = {}
+          for k in keys:
+              raw_v = os.environ.get(k, "").strip()
+              if raw_v:
+                  updates[k] = raw_v.lower() if k in ("MAIL_ENABLED", "MAIL_PROVIDER") else raw_v
+          now_ts = int(time.time())
+          manifest = {
+              "repository": os.environ["TARGET_REPOSITORY"].strip(),
+              "commitSha": os.environ["TARGET_COMMIT_SHA"].strip().lower(),
+              "workflowRunId": str(os.environ["WORKFLOW_RUN_ID"]).strip(),
+              "jarSha256": file_sha256("deploy-out/vaccine-appointment-system.jar"),
+              "frontendSha256": file_sha256("deploy-out/frontend-dist.tar.gz"),
+              "updatesSha256": canonical_updates_sha256(updates),
+              "issuedAt": now_ts,
+              "expiresAt": now_ts + 900,
+              "nonce": secrets.token_hex(16),
+          }
+          manifest["signature"] = sign_ed25519(
+              os.environ["CI_ARTIFACT_SIGNING_PRIVATE_KEY"],
+              canonical_bytes(manifest),
+          )
+          print(json.dumps({"action": "sync-and-validate", "updates": updates, "signedManifest": manifest}, ensure_ascii=False))
+          PYEOF
+
       - name: Prepare remote incoming directory
         shell: bash
         env:
@@ -309,20 +633,15 @@ jobs:
           ECS_USER: ${{ secrets.ECS_USER }}
         run: |
           set -euo pipefail
-
-          ssh \
-            -i ~/.ssh/id_ed25519 \
-            -p "$ECS_PORT" \
+          ssh -i ~/.ssh/id_ed25519 -p "$ECS_PORT" \
             -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile=~/.ssh/known_hosts \
             "$ECS_USER@$ECS_HOST" \
-            "rm -f \
-              /opt/evezero/projects/vaccine-appointment-system/incoming/vaccine-appointment-system.jar \
-              /opt/evezero/projects/vaccine-appointment-system/incoming/frontend-dist.tar.gz \
-              /opt/evezero/projects/vaccine-appointment-system/incoming/SHA256SUMS.txt"
+            "rm -f /opt/evezero/projects/vaccine-appointment-system/incoming/vaccine-appointment-system.jar \
+                   /opt/evezero/projects/vaccine-appointment-system/incoming/frontend-dist.tar.gz \
+                   /opt/evezero/projects/vaccine-appointment-system/incoming/SHA256SUMS.txt"
 
-      # ==========================================================
-      # Upload Deployment Artifacts
-      # ==========================================================
       - name: Upload deployment artifacts
         shell: bash
         env:
@@ -331,18 +650,15 @@ jobs:
           ECS_USER: ${{ secrets.ECS_USER }}
         run: |
           set -euo pipefail
-
-          scp \
-            -i ~/.ssh/id_ed25519 \
-            -P "$ECS_PORT" \
+          scp -i ~/.ssh/id_ed25519 -P "$ECS_PORT" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile=~/.ssh/known_hosts \
             deploy-out/vaccine-appointment-system.jar \
             deploy-out/frontend-dist.tar.gz \
             deploy-out/SHA256SUMS.txt \
             "$ECS_USER@$ECS_HOST:/opt/evezero/projects/vaccine-appointment-system/incoming/"
 
-      # ==========================================================
-      # Verify Remote Artifacts
-      # ==========================================================
       - name: Verify uploaded artifacts
         shell: bash
         env:
@@ -351,25 +667,13 @@ jobs:
           ECS_USER: ${{ secrets.ECS_USER }}
         run: |
           set -euo pipefail
-
-          ssh \
-            -i ~/.ssh/id_ed25519 \
-            -p "$ECS_PORT" \
+          ssh -i ~/.ssh/id_ed25519 -p "$ECS_PORT" \
             -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile=~/.ssh/known_hosts \
             "$ECS_USER@$ECS_HOST" \
-            "cd /opt/evezero/projects/vaccine-appointment-system/incoming \
-              && ls -lah \
-              && sha256sum -c SHA256SUMS.txt"
+            "cd /opt/evezero/projects/vaccine-appointment-system/incoming && ls -lah && sha256sum -c SHA256SUMS.txt"
 
-      # ==========================================================
-      # Production Deployment
-      # deploy.sh 负责：
-      # - 备份旧版本
-      # - 安装新版本
-      # - systemd restart
-      # - /actuator/health
-      # - 失败自动回滚
-      # ==========================================================
       - name: Deploy production
         shell: bash
         env:
@@ -378,43 +682,10 @@ jobs:
           ECS_USER: ${{ secrets.ECS_USER }}
         run: |
           set -euo pipefail
-
-          ssh \
-            -i ~/.ssh/id_ed25519 \
-            -p "$ECS_PORT" \
+          # 仅通过 deploy.sh 执行唯一一次应用安装、服务重启、健康检查与邮件启动诊断（任一失败自动回滚）
+          ssh -i ~/.ssh/id_ed25519 -p "$ECS_PORT" \
             -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile=~/.ssh/known_hosts \
             "$ECS_USER@$ECS_HOST" \
-            "sudo /opt/evezero/projects/vaccine-appointment-system/deploy.sh"
-
-      # ==========================================================
-      # Final Production Verification
-      # ==========================================================
-      - name: Verify production deployment
-        shell: bash
-        env:
-          ECS_HOST: ${{ secrets.ECS_HOST }}
-          ECS_PORT: ${{ secrets.ECS_PORT }}
-          ECS_USER: ${{ secrets.ECS_USER }}
-        run: |
-          set -euo pipefail
-
-          RESPONSE="$(ssh \
-            -i ~/.ssh/id_ed25519 \
-            -p "$ECS_PORT" \
-            -o BatchMode=yes \
-            "$ECS_USER@$ECS_HOST" \
-            "curl \
-              -fsS \
-              --connect-timeout 3 \
-              --max-time 10 \
-              http://127.0.0.1:8081/actuator/health")"
-
-          echo "$RESPONSE"
-
-          if ! grep -q '"status"[[:space:]]*:[[:space:]]*"UP"' <<< "$RESPONSE"; then
-            echo "ERROR: Production health check did not return UP."
-            exit 1
-          fi
-
-          echo
-          echo "Production health check passed."
+            "sudo -n /opt/evezero/projects/vaccine-appointment-system/deploy.sh"

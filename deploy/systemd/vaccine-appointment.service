@@ -1,0 +1,30 @@
+[Unit]
+Description=Vaccine Appointment System Spring Boot Service
+After=network-online.target mysql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vaccine
+Group=vaccine
+WorkingDirectory=/opt/evezero/projects/vaccine-appointment-system/backend
+
+# 明文运行配置位于 /etc/vaccine-appointment-system.env，由 root + 600 权限保护并由 systemd PID 1 加载；
+# 严禁在 Unit 中硬编码 TENCENT_SES_SECRET_ID / TENCENT_SES_SECRET_KEY
+EnvironmentFile=/etc/vaccine-appointment-system.env
+
+# 与当前生产实际 JDK 21 路径对齐；部署前必须先使用 systemctl cat 核对线上现有 Unit，禁止未经核对直接覆盖生产配置
+ExecStart=/usr/lib/jvm/java-21-openjdk-amd64/bin/java -Xms256m -Xmx512m -jar /opt/evezero/projects/vaccine-appointment-system/backend/app.jar
+Restart=always
+RestartSec=5
+SuccessExitStatus=143
+
+# 日志统一写入 systemd journal（可通过 journalctl -u vaccine-appointment.service 检索 errorCode / requestId）
+StandardOutput=journal
+StandardError=journal
+
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

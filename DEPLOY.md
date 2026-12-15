@@ -68,7 +68,60 @@ java -jar vaccine-appointment-system-1.0.0.jar
 
 1. 在阿里云轻量应用服务器控制台防火墙放行 `80` / `443` 端口（MySQL `3306`、Redis `6379` 仅限内网或 `127.0.0.1`），确保出网可访问 `ses.tencentcloudapi.com:443`。
 2. 若使用 Docker Compose 部署，复制 `.env.example` 为 `.env`，填入数据库密码、`JWT_SECRET`、`MAIL_PROVIDER=tencent`、`TENCENT_SES_SECRET_ID` 与 `TENCENT_SES_SECRET_KEY` 后执行 `docker compose up -d --build`。
-3. 若使用 GitHub Actions + `systemd` 部署单体 JAR，将上述 `TENCENT_SES_*` 与 `MAIL_PROVIDER=tencent` 写入服务端受保护的环境文件（例如 `/etc/vaccine-app/env`，权限 `600`），通过 `EnvironmentFile` 注入后重启服务，严禁将密钥写入仓库或前端代码。
+3. 若使用 GitHub Actions + `systemd` 部署单体 JAR（采用**方案二：GitHub Environment Secrets + CI/CD 自动安全注入 VPS**），生产环境文件位于 `/etc/vaccine-appointment-system.env`（明文运行配置，通过 `root` 权限与 `chmod 600` 保护，而非磁盘加密存储），由 `systemd` 服务 `vaccine-appointment.service`（运行用户 `vaccine`、用户组 `vaccine`）通过 `EnvironmentFile=/etc/vaccine-appointment-system.env` 加载（参考 `deploy/systemd/vaccine-appointment.service` 与 `deploy/env.production.example`），严禁将密钥写入仓库、JAR、Docker 镜像或前端代码。
+
+### GitHub Environment Secrets 与 ECS 配置优先级说明（方案二最终安全架构）
+
+- **本地 IDEA / 开发环境**：通过仓库根目录 `.env`（已被 `.gitignore` 忽略，禁止追踪）中 `MAIL_*` / `TENCENT_SES_*` 由 `DotEnvMailEnvironmentPostProcessor` 以**最低优先级**注入，未配置 `.env` 时不影响启动，OS 环境变量始终优先。
+- **GitHub Actions CI（`ci-cd.yml` 与 `deploy.yml` 前置阶段）**：`SPRING_PROFILES_ACTIVE=test` 加载 `application-test.yml` 强制禁用真实 SES 发信并使用 `@MockBean`；测试、Gitleaks、OWASP、CodeQL 与 Docker Build 阶段**绝不接触或注入**任何生产密钥。
+- **生产部署门禁与密钥传递（`deploy.yml`）**：
+  - 部署工作流仅在白名单上游 CI（`workflow_id=361038024`、`.github/workflows/ci-cd.yml`、同仓库同分支 `main`、非 `pull_request`）的 `Fast Check`、`Secret Scan`、`OWASP Dependency Check`、`CodeQL Analysis (java)`、`Deployment Script Security Tests`、`Build & Test`、`Docker Build` 全部 `success` 后才允许通过门禁；`workflow_dispatch` 强制要求 `github.ref == 'refs/heads/main'` 并匹配相同 commit 的成功 CI 记录。
+  - **生产发布总开关**：默认未设置或 `PRODUCTION_DEPLOY_ENABLED != 'true'` 时禁止 `deploy-production` Job 执行；仅在管理员于 GitHub Repository Variables 显式配置 `PRODUCTION_DEPLOY_ENABLED=true` 时允许进入 `environment: production`。
+  - **SSH Host Key 固定校验**：必须在 GitHub Secrets/Variables 配置固定的 `ECS_SSH_KNOWN_HOSTS`，部署阶段强制启用 `StrictHostKeyChecking=yes` 并禁用动态 `ssh-keyscan`。
+  - **固定 root 辅助程序 + Ed25519 制品/配置联合签名 + 纯 JSON STDIN**：GitHub `production` Environment 额外保存 `CI_ARTIFACT_SIGNING_PRIVATE_KEY`（Ed25519 私钥，**绝不存放于 VPS、Git、JAR 或 Docker 镜像**）；`deploy-production` 对 `repository`、`commitSha`、`workflowRunId`、`jarSha256`、`frontendSha256`、`updatesSha256`、`issuedAt`、`expiresAt` 与随机 `nonce` 签名后，经加密 SSH `stdin` 传给 `/usr/local/sbin/vaccine-env-sync.py`。服务端先只读验证公钥 `/etc/vaccine-deploy/ci-artifact-signing.pub`（`root:root` `0600`）签名、`updatesSha256` 绑定及 `systemd` 配置完整性（不通过绝不修改 `/etc/vaccine-appointment-system.env`），随后消费 `nonce` 原子更新 env 并在后续步骤失败时自动回滚原环境文件，最终写入 `/var/lib/vaccine-deploy/expected-artifacts.json`；`deploy.sh` 通过 `/var/lib/vaccine-deploy/deploy.lock` 上的 `flock` 互斥锁串行执行并原子发布至 `/opt/evezero/projects/vaccine-appointment-system/backend/app.jar`（`root:vaccine` `0640`）和 `/opt/evezero/projects/vaccine-appointment-system/frontend/dist/`（保留 `frontend` 父目录）。`/etc/vaccine-appointment-system.env` 为明文运行配置，通过 `root` 权限与 `chmod 600` 保护（非磁盘加密存储）。
+  - 服务安装、重启、`/actuator/health` 校验与 `vaccine-env-sync.py` 只读邮件启动自检（同时校验 `active`、`邮件服务配置自检通过`、`enabled=true`、`provider=tencent`、`configured=true`，不向真实用户发送邮件）全部在 `deploy.sh` 回滚保护边界内串行执行；仅在健康检查、邮件自检与旧产物清理全部成功后才标记 `DEPLOY_SUCCEEDED=1`，任一环节失败自动恢复旧版 `backend/app.jar` 与 `frontend/dist` 并重启旧版本；`deploy.yml` 顶层使用同一并发组 `vaccine-appointment-production`（`cancel-in-progress: false`）协调 `workflow_run` 与 `workflow_dispatch`。
+
+### 生产 VPS 初始化安装与 Ed25519 签名公钥配置（需管理员人工执行）
+
+```bash
+# 1. 生成 Ed25519 签名密钥对（建议在管理员本机安全离线执行，生成后立即清理私钥本地副本）
+openssl genpkey -algorithm Ed25519 -out ci-artifact-signing.key
+openssl pkey -in ci-artifact-signing.key -pubout -out ci-artifact-signing.pub
+# 将 ci-artifact-signing.key 全文配置到 GitHub -> Settings -> Environments -> production -> Secrets:
+#   CI_ARTIFACT_SIGNING_PRIVATE_KEY
+# 然后安全销毁本地/临时私钥文件，仅将公钥 ci-artifact-signing.pub 放到 VPS
+
+# 2. 安装 Root 独占公钥、固定程序与目录（deploy 用户不可读写）
+sudo install -d -o root -g root -m 0700 /etc/vaccine-deploy /var/lib/vaccine-deploy
+sudo install -o root -g root -m 0600 ci-artifact-signing.pub /etc/vaccine-deploy/ci-artifact-signing.pub
+sudo install -o root -g root -m 0700 deploy/scripts/vaccine-env-sync.py /usr/local/sbin/vaccine-env-sync.py
+sudo install -o root -g root -m 0700 deploy/scripts/vaccine-artifact-guard.py /usr/local/sbin/vaccine-artifact-guard.py
+sudo install -o root -g root -m 0700 deploy/scripts/deploy.sh /opt/evezero/projects/vaccine-appointment-system/deploy.sh
+sudo install -d -o root -g root -m 0700 /opt/evezero/projects/vaccine-appointment-system/.root-staging
+sudo install -d -o root -g root -m 0755 /opt/evezero/projects/vaccine-appointment-system/backend /opt/evezero/projects/vaccine-appointment-system/frontend
+
+# 3. 若 VPS 尚未安装 python3 cryptography，可选安装 python3-cryptography（不安装时将自动回退调用 openssl pkeyutl 验证 Ed25519）
+command -v openssl >/dev/null && openssl version
+
+# 4. 部署独立最小化 sudoers（仅授权 deploy 无参数调用上述两个脚本；严禁修改 ColorVision/Lemongo/HouseMarket 配置）
+sudo install -o root -g root -m 0440 deploy/sudoers/vaccine-deploy /etc/sudoers.d/vaccine-deploy
+sudo visudo -cf /etc/sudoers.d/vaccine-deploy
+
+# 5. 确认现有环境文件权限为 600，且严格核对线上现有 Systemd Unit 配置
+# 注意：禁止在未核对现有 Unit（sudo systemctl cat vaccine-appointment.service）的情况下直接用仓库模板覆盖生产 Systemd 配置；
+#       当前生产机器实际使用 /usr/lib/jvm/java-21-openjdk-amd64/bin/java，且 vaccine-env-sync.py 会强校验 WorkingDirectory、ExecStart(-jar) 与精确 EnvironmentFile
+ls -l /etc/vaccine-appointment-system.env
+sudo chmod 600 /etc/vaccine-appointment-system.env
+sudo systemctl cat vaccine-appointment.service
+sudo systemctl show -p User,Group,WorkingDirectory,ExecStart,EnvironmentFiles vaccine-appointment.service
+
+# 6. 在 VPS 获取并核对 SSH 公钥指纹，随后将输出完整写入 GitHub Secrets/Variables 的 ECS_SSH_KNOWN_HOSTS
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+# 若端口为 22 写入 "<ECS_HOST> $(cat /etc/ssh/ssh_host_ed25519_key.pub)"；非 22 端口写入 "[<ECS_HOST>]:<ECS_PORT> $(cat /etc/ssh/ssh_host_ed25519_key.pub)"
+
+# 7. 手动执行只读巡检（不打印密钥原文、不触发发信）
+sudo bash deploy/scripts/check-prod-mail-env.sh
+```
 
 ## 真实邮件发送测试步骤
 

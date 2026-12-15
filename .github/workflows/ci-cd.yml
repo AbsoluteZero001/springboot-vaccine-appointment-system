@@ -271,12 +271,48 @@ jobs:
           path: target/*.jar
 
   # ============================================================
-  # 6. Docker Build（严格依赖 Build & Test 成功，构建前后端真实镜像）
+  # 6. Deployment Script Security Tests（独立验证部署脚本与防篡改逻辑）
+  # ============================================================
+  deployment-security-tests:
+    name: Deployment Script Security Tests
+    runs-on: ubuntu-latest
+    needs: fast-check
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Python test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install cryptography pyyaml
+
+      - name: Check deployment shell and YAML syntax
+        run: |
+          bash -n deploy/scripts/deploy.sh
+          bash -n deploy/scripts/check-prod-mail-env.sh
+          python -B -c "import yaml; yaml.safe_load(open('.github/workflows/ci-cd.yml', encoding='utf-8')); yaml.safe_load(open('.github/workflows/deploy.yml', encoding='utf-8')); print('YAML_OK')"
+
+      - name: Run deployment security Python unit tests
+        run: |
+          python -B -m py_compile deploy/scripts/vaccine-artifact-guard.py deploy/scripts/vaccine-env-sync.py
+          python -B -m unittest \
+            deploy/scripts/test_vaccine_artifact_guard.py \
+            deploy/scripts/test_vaccine_env_sync.py \
+            deploy/scripts/test_deploy_sh.py \
+            -v
+
+  # ============================================================
+  # 7. Docker Build（严格依赖 Build & Test 与安全脚本测试成功）
   # ============================================================
   docker-build:
     name: Docker Build
     runs-on: ubuntu-latest
-    needs: build-test
+    needs: [ build-test, deployment-security-tests ]
     steps:
       - name: Checkout
         uses: actions/checkout@v7

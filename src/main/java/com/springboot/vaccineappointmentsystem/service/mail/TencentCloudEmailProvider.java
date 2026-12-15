@@ -372,7 +372,9 @@ public class TencentCloudEmailProvider implements EmailProvider {
         return result;
     }
 
-    private String describeMissingConfig() {
+    /** 返回缺失或不合法的 SES 配置字段名（不含任何密钥原文）。 */
+    @Override
+    public List<String> getMissingConfigFields() {
         List<String> missing = new ArrayList<>();
         if (!notBlank(secretId)) {
             missing.add("secretId");
@@ -392,6 +394,32 @@ public class TencentCloudEmailProvider implements EmailProvider {
         if (templateId <= 0) {
             missing.add("templateId");
         }
+        return List.copyOf(missing);
+    }
+
+    /** 返回脱敏后的腾讯云 SES 配置摘要（绝不输出 SecretId/SecretKey 原文）。 */
+    @Override
+    public Map<String, Object> getSanitizedConfigSummary() {
+        List<String> missing = getMissingConfigFields();
+        Map<String, Object> summary = new java.util.LinkedHashMap<>();
+        summary.put("provider", PROVIDER_TYPE);
+        summary.put("configured", missing.isEmpty());
+        summary.put("secretIdConfigured", notBlank(secretId));
+        summary.put("secretKeyConfigured", notBlank(secretKey));
+        summary.put("regionConfigured", notBlank(region));
+        summary.put("region", notBlank(region) ? region.trim() : "");
+        summary.put("endpoint", normalizeEndpoint(endpoint));
+        summary.put("fromConfigured", isValidFromConfig());
+        summary.put("fromMasked", maskSafely(extractEmailAddress(from)));
+        summary.put("templateIdConfigured", templateId > 0);
+        summary.put("templateId", templateId > 0 ? templateId : null);
+        summary.put("timeoutSeconds", Math.max(1, timeoutSeconds));
+        summary.put("missingFields", missing);
+        return Collections.unmodifiableMap(summary);
+    }
+
+    private String describeMissingConfig() {
+        List<String> missing = getMissingConfigFields();
         return missing.isEmpty() ? "unknown" : String.join(",", missing);
     }
 

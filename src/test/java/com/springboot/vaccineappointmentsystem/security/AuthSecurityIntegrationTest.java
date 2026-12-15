@@ -107,6 +107,20 @@ class AuthSecurityIntegrationTest {
             lastCapturedCode.set(inv.getArgument(2));
             return null;
         }).when(mailService).sendVerificationCode(any(), anyString(), anyString(), anyInt(), any());
+        when(mailService.getConfigurationStatus()).thenReturn(Map.of(
+                "enabled", false,
+                "activeProvider", "tencent",
+                "providerRegistered", true,
+                "configured", false,
+                "circuitBreakerOpen", false,
+                "missingFields", List.of("MAIL_ENABLED=false"),
+                "details", Map.of(
+                        "provider", "tencent",
+                        "configured", false,
+                        "secretIdConfigured", false,
+                        "secretKeyConfigured", false
+                )
+        ));
     }
 
     @AfterEach
@@ -497,6 +511,8 @@ class AuthSecurityIntegrationTest {
                 .andExpect(status().isUnauthorized());
         mockMvc.perform(get("/api/statistics/security").with(req -> { req.setRemoteAddr(ip); return req; }))
                 .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/statistics/mail-status").with(req -> { req.setRemoteAddr(ip); return req; }))
+                .andExpect(status().isUnauthorized());
 
         // 3. 登录 userA 获取 token & refreshToken
         MvcResult loginResA = mockMvc.perform(post("/api/auth/login")
@@ -516,6 +532,10 @@ class AuthSecurityIntegrationTest {
                         .header("Authorization", "Bearer " + tokenA))
                 .andExpect(status().isForbidden());
         mockMvc.perform(get("/api/statistics/security")
+                        .with(req -> { req.setRemoteAddr(ip); return req; })
+                        .header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/statistics/mail-status")
                         .with(req -> { req.setRemoteAddr(ip); return req; })
                         .header("Authorization", "Bearer " + tokenA))
                 .andExpect(status().isForbidden());
@@ -698,6 +718,19 @@ class AuthSecurityIntegrationTest {
                 .andExpect(jsonPath("$.emailCodeSuccessRate").isNumber())
                 .andExpect(jsonPath("$.dailyLoginFailures").isNumber())
                 .andExpect(jsonPath("$.dailyRateLimitedRequests").isNumber())
+                .andExpect(jsonPath("$.mailServiceConfigured").isBoolean())
+                .andExpect(jsonPath("$.mailConfigStatus.activeProvider").value("tencent"))
+                .andExpect(content().string(not(containsString("SecretDemo"))))
+                .andExpect(content().string(not(containsString("admin123"))));
+
+        mockMvc.perform(get("/api/statistics/mail-status")
+                        .with(req -> { req.setRemoteAddr(ip); return req; })
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.activeProvider").value("tencent"))
+                .andExpect(jsonPath("$.configured").isBoolean())
+                .andExpect(jsonPath("$.details.secretIdConfigured").isBoolean())
+                .andExpect(jsonPath("$.details.secretKeyConfigured").isBoolean())
                 .andExpect(content().string(not(containsString("SecretDemo"))))
                 .andExpect(content().string(not(containsString("admin123"))));
     }

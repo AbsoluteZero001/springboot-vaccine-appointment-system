@@ -1,9 +1,13 @@
 package com.springboot.vaccineappointmentsystem.service;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.springboot.vaccineappointmentsystem.service.mail.EmailMessage;
 import com.springboot.vaccineappointmentsystem.service.mail.EmailProvider;
+import com.springboot.vaccineappointmentsystem.service.mail.MailConfigurationDiagnostics;
 import com.springboot.vaccineappointmentsystem.service.mail.MailDeliveryException;
 import com.springboot.vaccineappointmentsystem.service.mail.MailErrorType;
 import com.springboot.vaccineappointmentsystem.service.mail.SmtpEmailProvider;
@@ -17,12 +21,16 @@ import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.StandardEnvironment;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.lang.reflect.Constructor;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -149,6 +157,62 @@ class MailServiceTest {
         MailDeliveryException tripped = assertThrows(MailDeliveryException.class,
                 () -> mailService.sendVerificationCode("cb@qq.com", "123456"));
         assertTrue(tripped.getMessage().contains("保护性限流"));
+        assertEquals(Boolean.TRUE, mailService.getConfigurationStatus().get("circuitBreakerOpen"));
+    }
+
+    @Test
+    void configurationStatusAndStartupDiagnosticsNeverExposeSecrets() throws Exception {
+        TencentCloudEmailProvider tencentProvider = createTencentProviderWithMockSdk(mock(SesClient.class));
+        ReflectionTestUtils.setField(tencentProvider, "secretId", "dummy-diag-id");
+        ReflectionTestUtils.setField(tencentProvider, "secretKey", "dummy-diag-key");
+        ReflectionTestUtils.setField(tencentProvider, "region", "ap-guangzhou");
+        ReflectionTestUtils.setField(tencentProvider, "endpoint", "ses.tencentcloudapi.com");
+        ReflectionTestUtils.setField(tencentProvider, "from", "verify@notify.evezero.cn");
+        ReflectionTestUtils.setField(tencentProvider, "templateId", 74833L);
+
+        MailService mailService = new MailService(List.of(tencentProvider));
+        ReflectionTestUtils.setField(mailService, "enabled", true);
+        ReflectionTestUtils.setField(mailService, "providerType", "tencent");
+
+        Map<String, Object> readyStatus = mailService.getConfigurationStatus();
+        assertEquals(Boolean.TRUE, readyStatus.get("enabled"));
+        assertEquals("tencent", readyStatus.get("activeProvider"));
+        assertEquals(Boolean.TRUE, readyStatus.get("configured"));
+        assertEquals(List.of(), readyStatus.get("missingFields"));
+        String serializedReady = OBJECT_MAPPER.writeValueAsString(readyStatus);
+        assertFalse(serializedReady.contains("dummy-diag-id"));
+        assertFalse(serializedReady.contains("dummy-diag-key"));
+
+        StandardEnvironment env = new StandardEnvironment();
+        env.setActiveProfiles("prod");
+        env.getPropertySources().addLast(new MapPropertySource("localDotEnvMail", Map.of()));
+        MailConfigurationDiagnostics diagnostics = new MailConfigurationDiagnostics(mailService, env);
+
+        Logger diagLogger = (Logger) LoggerFactory.getLogger(MailConfigurationDiagnostics.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        diagLogger.addAppender(appender);
+        try {
+            diagnostics.logConfigurationSummary();
+
+            ReflectionTestUtils.setField(tencentProvider, "secretKey", "");
+            Map<String, Object> incompleteStatus = mailService.getConfigurationStatus();
+            assertEquals(Boolean.FALSE, incompleteStatus.get("configured"));
+            assertEquals(List.of("secretKey"), incompleteStatus.get("missingFields"));
+            diagnostics.logConfigurationSummary();
+
+            assertEquals(2, appender.list.size());
+            assertTrue(appender.list.get(0).getFormattedMessage().contains("邮件服务配置自检通过"));
+            assertTrue(appender.list.get(1).getFormattedMessage().contains("邮件服务配置不完整"));
+            assertTrue(appender.list.get(1).getFormattedMessage().contains("missing=secretKey"));
+            for (ILoggingEvent ev : appender.list) {
+                String msg = ev.getFormattedMessage();
+                assertFalse(msg.contains("dummy-diag-id"));
+                assertFalse(msg.contains("dummy-diag-key"));
+            }
+        } finally {
+            diagLogger.detachAppender(appender);
+        }
     }
 
     private static TencentCloudEmailProvider createTencentProviderWithMockSdk(SesClient sesClient) throws Exception {

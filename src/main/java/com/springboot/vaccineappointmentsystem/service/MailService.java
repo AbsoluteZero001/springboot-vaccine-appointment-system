@@ -83,6 +83,32 @@ public class MailService {
         return providerType == null ? "" : providerType.trim().toLowerCase(Locale.ROOT);
     }
 
+    /** 返回脱敏后的邮件服务配置完整性状态（不含 SecretId、SecretKey、密码或验证码）。 */
+    public Map<String, Object> getConfigurationStatus() {
+        String activeProvider = getActiveProviderType();
+        EmailProvider provider = resolveActiveProvider();
+        boolean configured = enabled && provider != null && provider.isConfigured();
+
+        List<String> missingFields;
+        if (!enabled) {
+            missingFields = List.of("MAIL_ENABLED=false");
+        } else if (provider == null) {
+            missingFields = List.of("provider:" + activeProvider);
+        } else {
+            missingFields = provider.getMissingConfigFields();
+        }
+
+        Map<String, Object> status = new LinkedHashMap<>();
+        status.put("enabled", enabled);
+        status.put("activeProvider", activeProvider);
+        status.put("providerRegistered", provider != null);
+        status.put("configured", configured);
+        status.put("circuitBreakerOpen", isCircuitOpen());
+        status.put("missingFields", missingFields);
+        status.put("details", provider != null ? provider.getSanitizedConfigSummary() : Map.of());
+        return Collections.unmodifiableMap(status);
+    }
+
     public void sendVerificationCode(String email, String code) {
         sendVerificationCode(email, code, defaultExpireSeconds);
     }

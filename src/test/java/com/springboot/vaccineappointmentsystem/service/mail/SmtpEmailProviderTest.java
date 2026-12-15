@@ -42,9 +42,16 @@ class SmtpEmailProviderTest {
     @Test
     void isConfiguredFallsBackToUsernameWhenFromIsBlank() {
         assertTrue(provider.isConfigured());
+        assertEquals(List.of(), provider.getMissingConfigFields());
+        Map<String, Object> okSummary = provider.getSanitizedConfigSummary();
+        assertEquals(Boolean.TRUE, okSummary.get("configured"));
+        assertEquals(Boolean.TRUE, okSummary.get("passwordConfigured"));
+        assertFalse(okSummary.toString().contains("super-secret-smtp-auth"));
 
         ReflectionTestUtils.setField(provider, "smtpPassword", "");
         assertFalse(provider.isConfigured());
+        assertEquals(List.of("spring.mail.password"), provider.getMissingConfigFields());
+        assertEquals(Boolean.FALSE, provider.getSanitizedConfigSummary().get("passwordConfigured"));
     }
 
     @Test
