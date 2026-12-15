@@ -2,6 +2,7 @@ package com.springboot.vaccineappointmentsystem.config;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.core.env.PropertySource;
 import org.springframework.core.env.StandardEnvironment;
 
 import java.nio.charset.StandardCharsets;
@@ -10,6 +11,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -24,12 +26,14 @@ class DotEnvMailEnvironmentPostProcessorTest {
         StandardEnvironment environment = new StandardEnvironment();
         processor.postProcessEnvironment(environment, null);
 
-        // .env 中的 MAIL_ 前缀键应被载入
-        assertEquals("smtp.exmail.qq.com", environment.getProperty("MAIL_HOST"));
-        assertEquals("465", environment.getProperty("MAIL_PORT"));
-        // 非 MAIL_ 前缀的键不得进入环境，避免把数据库、Profile 等配置带入应用
-        assertNull(environment.getProperty("DB_HOST"));
-        assertNull(environment.getProperty("SPRING_PROFILES_ACTIVE"));
+        PropertySource<?> mailSource = environment.getPropertySources().get("localDotEnvMail");
+        assertNotNull(mailSource);
+        // .env 中的 MAIL_ 前缀键应被载入（OS 环境变量不存在时由该 PropertySource 提供）
+        assertEquals("smtp.exmail.qq.com", mailSource.getProperty("MAIL_HOST"));
+        assertEquals("465", mailSource.getProperty("MAIL_PORT"));
+        // 非 MAIL_ 前缀的键不得进入 localDotEnvMail，避免把数据库、Profile 等配置带入应用
+        assertNull(mailSource.getProperty("DB_HOST"));
+        assertNull(mailSource.getProperty("SPRING_PROFILES_ACTIVE"));
     }
 
     @Test
@@ -55,7 +59,7 @@ class DotEnvMailEnvironmentPostProcessorTest {
                 DB_HOST=mysql
                 JWT_SECRET=do-not-load
                 MAIL_PROVIDER=tencent
-                TENCENT_SES_SECRET_ID=AKIDtest123
+                TENCENT_SES_SECRET_ID=dummy-test-id-0000
                 TENCENT_SES_SECRET_KEY="secret#key\\1" # inline comment
                 TENCENT_SES_REGION=ap-guangzhou
                 TENCENT_SES_FROM=verify@notify.evezero.cn
@@ -71,19 +75,22 @@ class DotEnvMailEnvironmentPostProcessorTest {
         StandardEnvironment environment = new StandardEnvironment();
         processor.loadFromFile(environment, dotEnv);
 
-        assertEquals("tencent", environment.getProperty("MAIL_PROVIDER"));
-        assertEquals("AKIDtest123", environment.getProperty("TENCENT_SES_SECRET_ID"));
-        assertEquals("secret#key\\1", environment.getProperty("TENCENT_SES_SECRET_KEY"));
-        assertEquals("ap-guangzhou", environment.getProperty("TENCENT_SES_REGION"));
-        assertEquals("verify@notify.evezero.cn", environment.getProperty("TENCENT_SES_FROM"));
-        assertEquals("疫苗预约", environment.getProperty("TENCENT_SES_FROM_NAME"));
-        assertEquals("74833", environment.getProperty("TENCENT_SES_TEMPLATE_ID"));
-        assertEquals("smtp.gmail.com", environment.getProperty("MAIL_HOST"));
-        assertEquals("587", environment.getProperty("MAIL_PORT"));
-        assertEquals("sender@example.com", environment.getProperty("MAIL_USERNAME"));
-        assertEquals("ab cd\\ef#1", environment.getProperty("MAIL_PASSWORD"));
-        assertEquals("疫苗预约系统", environment.getProperty("MAIL_FROM_NAME"));
-        assertNull(environment.getProperty("DB_HOST"));
-        assertNull(environment.getProperty("JWT_SECRET"));
+        // 直接校验 localDotEnvMail PropertySource，避免 CI 运行器系统环境变量（如 DB_HOST=127.0.0.1）干扰断言
+        PropertySource<?> mailSource = environment.getPropertySources().get("localDotEnvMail");
+        assertNotNull(mailSource);
+        assertEquals("tencent", mailSource.getProperty("MAIL_PROVIDER"));
+        assertEquals("dummy-test-id-0000", mailSource.getProperty("TENCENT_SES_SECRET_ID"));
+        assertEquals("secret#key\\1", mailSource.getProperty("TENCENT_SES_SECRET_KEY"));
+        assertEquals("ap-guangzhou", mailSource.getProperty("TENCENT_SES_REGION"));
+        assertEquals("verify@notify.evezero.cn", mailSource.getProperty("TENCENT_SES_FROM"));
+        assertEquals("疫苗预约", mailSource.getProperty("TENCENT_SES_FROM_NAME"));
+        assertEquals("74833", mailSource.getProperty("TENCENT_SES_TEMPLATE_ID"));
+        assertEquals("smtp.gmail.com", mailSource.getProperty("MAIL_HOST"));
+        assertEquals("587", mailSource.getProperty("MAIL_PORT"));
+        assertEquals("sender@example.com", mailSource.getProperty("MAIL_USERNAME"));
+        assertEquals("ab cd\\ef#1", mailSource.getProperty("MAIL_PASSWORD"));
+        assertEquals("疫苗预约系统", mailSource.getProperty("MAIL_FROM_NAME"));
+        assertNull(mailSource.getProperty("DB_HOST"));
+        assertNull(mailSource.getProperty("JWT_SECRET"));
     }
 }

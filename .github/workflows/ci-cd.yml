@@ -5,152 +5,284 @@ on:
     branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
+  workflow_dispatch:
 
-# =========================
-# 全局环境变量
-# =========================
+permissions:
+  contents: read
+
 env:
-  JAVA_VERSION: 17
+  JAVA_VERSION: "17"
 
 jobs:
-
-  # =====================================================
-  # 1. FAST CHECK（PR 快速反馈）
-  # =====================================================
+  # ============================================================
+  # 1. Fast Check（优先执行并预热 Maven 依赖缓存，避免下游并发冷缓存触发 429）
+  # ============================================================
   fast-check:
-    name: Fast Check (Compile + Lint Basic)
+    name: Fast Check
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
-      - name: Set up JDK
-        uses: actions/setup-java@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
-          cache: maven   #  Maven cache
+          cache: maven
+          cache-dependency-path: pom.xml
 
-      - name: Compile only (fast fail)
-        run: mvn -B -ntp clean compile
+      - name: Compile with bounded retry
+        run: |
+          chmod +x .github/scripts/mvn-retry.sh
+          .github/scripts/mvn-retry.sh mvn -B -ntp clean compile
 
-
-  # =====================================================
-  # 2. SECRET SCAN（Gitleaks）
-  # =====================================================
+  # ============================================================
+  # 2. Secret Scan（Gitleaks v3 + SARIF 上传，保留严格密钥扫描）
+  # ============================================================
   secret-scan:
-    name: Secret Scan (Gitleaks)
+    name: Secret Scan
     runs-on: ubuntu-latest
-
+    permissions:
+      contents: read
+      security-events: write
+      pull-requests: read
     steps:
       - name: Checkout full history
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Run Gitleaks
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "true"
+
+      - name: Upload Gitleaks SARIF to Security tab
+        if: always() && hashFiles('results.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v4
         with:
-          args: "--redact --exit-code 1"
+          sarif_file: results.sarif
+          category: gitleaks
 
+      - name: Upload Gitleaks SARIF artifact
+        if: always() && hashFiles('results.sarif') != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: gitleaks-sarif-report
+          path: results.sarif
 
-  # =====================================================
-  # 3. DEPENDENCY SECURITY
-  # =====================================================
+  # ============================================================
+  # 3. OWASP Dependency Check（复用 Maven 缓存 + NVD 2.0 Feed 缓存 + 重试）
+  # ============================================================
   dependency-check:
     name: OWASP Dependency Check
     runs-on: ubuntu-latest
-
+    needs: fast-check
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v7
 
-      - name: Set up JDK
-        uses: actions/setup-java@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
           cache: maven
+          cache-dependency-path: pom.xml
 
-      - name: Run dependency check
-        run: mvn -B org.owasp:dependency-check-maven:check
+      - name: Get NVD cache key
+        id: nvd-cache
+        run: echo "week=$(date -u +'%Y-W%V')" >> "$GITHUB_OUTPUT"
 
+      - name: Restore OWASP NVD database cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository/org/owasp/dependency-check-data
+          key: ${{ runner.os }}-odc-data-v13-${{ steps.nvd-cache.outputs.week }}
+          restore-keys: |
+            ${{ runner.os }}-odc-data-v13-
 
-  # =====================================================
-  # 4. CODEQL
-  # =====================================================
+      - name: Run OWASP dependency check
+        run: |
+          chmod +x .github/scripts/mvn-retry.sh
+          .github/scripts/mvn-retry.sh mvn -B -ntp org.owasp:dependency-check-maven:13.1.0:check "-DnvdDatafeedUrl=https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-{0}.json.gz"
+
+      - name: Upload OWASP dependency check report
+        if: always() && hashFiles('target/dependency-check-report.*') != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: owasp-dependency-check-report
+          path: target/dependency-check-report.*
+
+  # ============================================================
+  # 4. CodeQL Analysis（增加 JDK 17 + Maven 缓存 + 退避重试，强制执行 Analyze）
+  # ============================================================
   codeql:
     name: CodeQL Analysis
     runs-on: ubuntu-latest
-
+    needs: fast-check
     permissions:
       security-events: write
       contents: read
       actions: read
-
     strategy:
+      fail-fast: false
       matrix:
         language: [ "java" ]
-
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
-      - name: Initialize CodeQL
-        uses: github/codeql-action/init@v3
-        with:
-          languages: ${{ matrix.language }}
-
-      - name: Build for CodeQL
-        run: mvn -B -ntp clean compile
-
-      - name: Analyze
-        uses: github/codeql-action/analyze@v3
-
-
-  # =====================================================
-  # 5. BUILD + TEST
-  # =====================================================
-  build-test:
-    name: Build & Test
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up JDK
-        uses: actions/setup-java@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
           cache: maven
+          cache-dependency-path: pom.xml
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+
+      - name: Build for CodeQL
+        run: |
+          chmod +x .github/scripts/mvn-retry.sh
+          .github/scripts/mvn-retry.sh mvn -B -ntp clean compile
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:${{ matrix.language }}"
+
+  # ============================================================
+  # 5. Build & Test（独立 MySQL 8.0 + Redis 7 容器 + test profile 隔离）
+  # ============================================================
+  build-test:
+    name: Build & Test
+    runs-on: ubuntu-latest
+    needs: [ fast-check, codeql ]
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_DATABASE: vaccine_appointment_db
+          MYSQL_ROOT_PASSWORD: ci_test_root_password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u root -pci_test_root_password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+          --health-start-period=20s
+
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
+
+    env:
+      SPRING_PROFILES_ACTIVE: test
+      DB_HOST: 127.0.0.1
+      DB_PORT: "3306"
+      MYSQL_DATABASE: vaccine_appointment_db
+      MYSQL_USER: root
+      MYSQL_PASSWORD: ci_test_root_password
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ""
+      JWT_SECRET: ci-only-test-jwt-secret-0123456789-abcdefghijklmnopqrstuvwxyz-ABCDEF
+      UPLOAD_DIR: ${{ runner.temp }}/vaccine-uploads
+      TEST_REQUIRE_REDIS: "true"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+          cache-dependency-path: pom.xml
+
+      - name: Wait for MySQL and Redis readiness
+        run: |
+          mkdir -p "$UPLOAD_DIR"
+          python3 - << 'EOF'
+          import socket, time
+
+          def wait_tcp(host, port, name, timeout_sec=60):
+              deadline = time.time() + timeout_sec
+              while time.time() < deadline:
+                  try:
+                      with socket.create_connection((host, port), timeout=3) as s:
+                          if port == 6379:
+                              s.sendall(b"*1\r\n$4\r\nPING\r\n")
+                              resp = s.recv(16)
+                              if not resp.startswith(b"+PONG"):
+                                  raise RuntimeError(f"Unexpected Redis PING response: {resp!r}")
+                          else:
+                              banner = s.recv(64)
+                              if not banner:
+                                  raise RuntimeError("Empty MySQL greeting")
+                          print(f"{name} ready at {host}:{port}")
+                          return
+                  except Exception as exc:
+                      time.sleep(2)
+              raise TimeoutError(f"Timed out waiting for {name} at {host}:{port}")
+
+          wait_tcp("127.0.0.1", 3306, "MySQL 8.0")
+          wait_tcp("127.0.0.1", 6379, "Redis 7")
+          EOF
 
       - name: Run tests
-        run: mvn -B test
+        run: |
+          chmod +x .github/scripts/mvn-retry.sh
+          .github/scripts/mvn-retry.sh mvn -B -ntp test
+
+      - name: Upload Surefire test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: surefire-reports
+          path: target/surefire-reports/**
+          if-no-files-found: ignore
 
       - name: Build package
-        run: mvn -B package -DskipTests
+        run: |
+          chmod +x .github/scripts/mvn-retry.sh
+          .github/scripts/mvn-retry.sh mvn -B -ntp package -DskipTests
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: spring-boot-artifact
           path: target/*.jar
 
-
-  # =====================================================
-  # 6. OPTIONAL: Docker Build
-  # =====================================================
+  # ============================================================
+  # 6. Docker Build（严格依赖 Build & Test 成功，构建前后端真实镜像）
+  # ============================================================
   docker-build:
-    name: Docker Build (Optional)
+    name: Docker Build
     runs-on: ubuntu-latest
     needs: build-test
-
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v7
 
-      - name: Build Docker Image
-        run: docker build -t app:${{ github.sha }} .
+      - name: Build Backend Docker Image
+        run: docker build -f docker/Dockerfile.backend -t vaccine-appointment-backend:${{ github.sha }} .
+
+      - name: Build Frontend Docker Image
+        run: docker build -f docker/Dockerfile.frontend -t vaccine-appointment-frontend:${{ github.sha }} .

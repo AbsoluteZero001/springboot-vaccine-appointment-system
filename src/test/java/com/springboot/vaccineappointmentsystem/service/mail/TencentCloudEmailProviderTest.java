@@ -28,8 +28,9 @@ import static org.mockito.Mockito.*;
 class TencentCloudEmailProviderTest {
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
-    private static final String TEST_SECRET_ID = "TEST_ONLY_ID";
-    private static final String TEST_SECRET_KEY = "TEST_ONLY_KEY";
+    // 纯占位测试常量，不具备任何真实凭证能力；保留用于验证传递与日志脱敏行为
+    private static final String TEST_SECRET_ID = "dummy-ses-id-00000000";
+    private static final String TEST_SECRET_KEY = "dummy-ses-key-0000000";
 
     private SesClient sesClient;
     private AtomicReference<ClientParams> capturedClientParams;

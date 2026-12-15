@@ -1,0 +1,45 @@
+# =============================================================================
+# 测试环境隔离配置（spring.profiles.active=test / @ActiveProfiles("test")）
+# 使用独立测试库与测试 Redis，严格禁止连接生产数据库或发送真实腾讯云 SES 邮件
+# =============================================================================
+
+spring:
+  datasource:
+    url: jdbc:mysql://${DB_HOST:127.0.0.1}:${DB_PORT:3306}/${MYSQL_DATABASE:vaccine_appointment_test}?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&zeroDateTimeBehavior=convertToNull
+    username: ${MYSQL_USER:root}
+    password: ${MYSQL_PASSWORD:123456}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: ${SPRING_JPA_HIBERNATE_DDL_AUTO:create-drop}
+    show-sql: false
+
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      database: ${REDIS_DATABASE:1}
+      password: ${REDIS_PASSWORD:}
+      timeout: 3000ms
+
+  cache:
+    type: ${SPRING_CACHE_TYPE:simple}
+
+jwt:
+  secret: ${JWT_SECRET:ci-isolated-test-jwt-secret-key-0123456789-abcdefghijklmnopqrstuvwxyz}
+
+security:
+  turnstile:
+    enabled: false
+    mode: off
+
+app:
+  upload-dir: ${UPLOAD_DIR:./target/test-uploads}
+  mail:
+    # 测试环境禁止触发真实邮件投递；集成测试同时通过 @MockBean MailService 校验交互
+    enabled: false
+    provider: ${MAIL_PROVIDER:tencent}
+    tencent:
+      secret-id: ""
+      secret-key: ""

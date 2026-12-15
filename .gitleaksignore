@@ -1,0 +1,7 @@
+# Gitleaks 误报忽略清单（仅针对已人工核验的精确 Fingerprint，禁止全局禁用规则或排除整个目录）
+#
+# 说明：
+# - 提交 6923e019fa5b28fdf48f1d4f4e9b05ecf8d29ba3 中 TencentCloudEmailProviderTest.java 第 31 行
+#   的 TEST_SECRET_ID 属于单元测试专用的模拟占位常量（用于测试凭证传递与日志脱敏），
+#   经核查提交历史确认非真实腾讯云凭证，当前工作区已替换为低熵占位字符串 "dummy-ses-id-00000000"。
+6923e019fa5b28fdf48f1d4f4e9b05ecf8d29ba3:src/test/java/com/springboot/vaccineappointmentsystem/service/mail/TencentCloudEmailProviderTest.java:generic-api-key:31

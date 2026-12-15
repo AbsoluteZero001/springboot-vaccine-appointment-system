@@ -8,6 +8,7 @@ import com.springboot.vaccineappointmentsystem.repository.SecurityAuditLogReposi
 import com.springboot.vaccineappointmentsystem.repository.SysUserRepository;
 import com.springboot.vaccineappointmentsystem.service.EmailVerificationService;
 import com.springboot.vaccineappointmentsystem.service.MailService;
+import com.springboot.vaccineappointmentsystem.service.security.RateLimitService;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.AfterEach;
@@ -18,13 +19,16 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -41,9 +45,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
+@ActiveProfiles("test")
 class AuthSecurityIntegrationTest {
 
     private static final AtomicInteger IP_SEQ = new AtomicInteger(10);
+    private static final AtomicInteger SUFFIX_SEQ = new AtomicInteger(100);
 
     @Autowired
     private MockMvc mockMvc;
@@ -68,6 +74,9 @@ class AuthSecurityIntegrationTest {
 
     @Autowired(required = false)
     private StringRedisTemplate redisTemplate;
+
+    @Autowired
+    private RateLimitService rateLimitService;
 
     @MockBean
     private MailService mailService;
@@ -98,6 +107,17 @@ class AuthSecurityIntegrationTest {
     void tearDown() {
         for (String uname : createdUsernames) {
             sysUserRepository.findByUsernameIgnoreCase(uname).ifPresent(sysUserRepository::delete);
+        }
+        if (redisTemplate != null) {
+            try {
+                for (String uname : createdUsernames) {
+                    Set<String> keys = redisTemplate.keys("*" + uname.toLowerCase(Locale.ROOT) + "*");
+                    if (keys != null && !keys.isEmpty()) {
+                        redisTemplate.delete(keys);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
         }
         createdUsernames.clear();
 
@@ -137,6 +157,12 @@ class AuthSecurityIntegrationTest {
         String ip = "198.51.100." + IP_SEQ.incrementAndGet();
         usedIps.add(ip);
         return ip;
+    }
+
+    private String nextSuffix() {
+        long mixed = (System.currentTimeMillis() % 10_000L) * 100L + (SUFFIX_SEQ.incrementAndGet() % 100);
+        int sixDigits = (int) (100_000 + (mixed % 900_000));
+        return String.format(Locale.ROOT, "%06d", sixDigits);
     }
 
     private String registerVerifiedUser(String username, String email, String phone, String password, String ip) throws Exception {
@@ -185,7 +211,7 @@ class AuthSecurityIntegrationTest {
     @Test
     void supportsThreeAccountIdentifiersLoginWithNormalizationAndCaseHandling() throws Exception {
         String ip = nextTestIp();
-        String suffix = String.valueOf(System.nanoTime()).substring(7, 13);
+        String suffix = nextSuffix();
         String username = "SecUser_" + suffix;
         String email = "SecMail_" + suffix + "@qq.com";
         String phone = "13911" + suffix;
@@ -232,7 +258,7 @@ class AuthSecurityIntegrationTest {
     @Test
     void blocksUnverifiedEmailUserLoginAndRejectsCodeReuseOrCrossPurposeOrWrongCode() throws Exception {
         String ip = nextTestIp();
-        String suffix = String.valueOf(System.nanoTime()).substring(7, 13);
+        String suffix = nextSuffix();
         String unverifiedName = "sec_unv_" + suffix;
         String unverifiedEmail = "unv_" + suffix + "@163.com";
         createdUsernames.add(unverifiedName);
@@ -282,7 +308,7 @@ class AuthSecurityIntegrationTest {
     @Test
     void enforcesDuplicateUsernameEmailPhoneAndCrossFieldConflicts() throws Exception {
         String ip = nextTestIp();
-        String suffix = String.valueOf(System.nanoTime()).substring(7, 13);
+        String suffix = nextSuffix();
         String username = "sec_dup_" + suffix;
         String email = "dup_" + suffix + "@outlook.com";
         String phone = "13822" + suffix;
@@ -349,7 +375,7 @@ class AuthSecurityIntegrationTest {
     void blocksLoginBruteForceAndMailBombingWithoutPermanentlyLockingVictim() throws Exception {
         String attackerIp = nextTestIp();
         String legitIp = nextTestIp();
-        String suffix = String.valueOf(System.nanoTime()).substring(7, 13);
+        String suffix = nextSuffix();
         String victimName = "sec_victim_" + suffix;
         String victimEmail = "victim_" + suffix + "@qq.com";
         registerVerifiedUser(victimName, victimEmail, null, "Correct@123", legitIp);
@@ -442,7 +468,7 @@ class AuthSecurityIntegrationTest {
     @Test
     void enforcesSqlInjectionProtectionUnauthorizedAccessJwtExpiryRefreshAndLogout() throws Exception {
         String ip = nextTestIp();
-        String suffix = String.valueOf(System.nanoTime()).substring(7, 13);
+        String suffix = nextSuffix();
         String userA = "sec_userA_" + suffix;
         String emailA = "usera_" + suffix + "@qq.com";
         String userB = "sec_userB_" + suffix;
@@ -541,7 +567,7 @@ class AuthSecurityIntegrationTest {
     @Test
     void supportsLegacyUsersPasswordResetByEmailRejectsPhoneResetAndOversizedBody() throws Exception {
         String ip = nextTestIp();
-        String suffix = String.valueOf(System.nanoTime()).substring(7, 13);
+        String suffix = nextSuffix();
 
         // 1. 历史无邮箱正常用户兼容性测试（模拟 email=NULL, emailVerified=0, status=1, accountStatus=ACTIVE）
         String legacyName = "sec_legacy_" + suffix;
@@ -666,5 +692,49 @@ class AuthSecurityIntegrationTest {
                 .andExpect(jsonPath("$.dailyRateLimitedRequests").isNumber())
                 .andExpect(content().string(not(containsString("SecretDemo"))))
                 .andExpect(content().string(not(containsString("admin123"))));
+    }
+
+    @Test
+    void verifiesRedisDistributedRateLimitingAndCleanCleanup() {
+        boolean requireRedis = Boolean.parseBoolean(System.getenv("TEST_REQUIRE_REDIS"));
+        boolean redisReachable = isRedisReachable();
+        if (requireRedis) {
+            assertTrue(redisReachable, "CI 启用 TEST_REQUIRE_REDIS=true 时，Redis 7 服务必须可正常连接");
+        }
+
+        String key = "rl:test:isolation:" + nextSuffix();
+        try {
+            RateLimitService.RateLimitDecision first = rateLimitService.tryAcquire(key, 2, Duration.ofSeconds(30));
+            RateLimitService.RateLimitDecision second = rateLimitService.tryAcquire(key, 2, Duration.ofSeconds(30));
+            RateLimitService.RateLimitDecision third = rateLimitService.tryAcquire(key, 2, Duration.ofSeconds(30));
+
+            assertTrue(first.allowed());
+            assertEquals(1L, first.currentCount());
+            assertTrue(second.allowed());
+            assertEquals(2L, second.currentCount());
+            assertFalse(third.allowed());
+            assertEquals(3L, third.currentCount());
+            assertTrue(third.retryAfterSeconds() >= 1L);
+
+            if (redisReachable) {
+                assertEquals("3", redisTemplate.opsForValue().get(key), "Redis 正常时限流计数必须真实写入 Redis");
+            }
+        } finally {
+            rateLimitService.delete(key);
+            if (redisReachable) {
+                assertFalse(Boolean.TRUE.equals(redisTemplate.hasKey(key)), "测试结束后必须清理临时 Redis 限流键");
+            }
+        }
+    }
+
+    private boolean isRedisReachable() {
+        if (redisTemplate == null || redisTemplate.getConnectionFactory() == null) {
+            return false;
+        }
+        try (RedisConnection conn = redisTemplate.getConnectionFactory().getConnection()) {
+            return "PONG".equalsIgnoreCase(conn.ping());
+        } catch (Exception e) {
+            return false;
+        }
     }
 }
