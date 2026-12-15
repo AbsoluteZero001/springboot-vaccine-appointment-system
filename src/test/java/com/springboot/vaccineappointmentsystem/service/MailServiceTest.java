@@ -8,6 +8,7 @@ import com.springboot.vaccineappointmentsystem.service.mail.MailDeliveryExceptio
 import com.springboot.vaccineappointmentsystem.service.mail.MailErrorType;
 import com.springboot.vaccineappointmentsystem.service.mail.SmtpEmailProvider;
 import com.springboot.vaccineappointmentsystem.service.mail.TencentCloudEmailProvider;
+import com.springboot.vaccineappointmentsystem.service.security.RateLimitService;
 import com.tencentcloudapi.ses.v20201002.SesClient;
 import com.tencentcloudapi.ses.v20201002.models.SendEmailRequest;
 import com.tencentcloudapi.ses.v20201002.models.SendEmailResponse;
@@ -110,6 +111,44 @@ class MailServiceTest {
         MailDeliveryException disabledEx = assertThrows(MailDeliveryException.class,
                 () -> mailService.sendVerificationCode("user@163.com", "123456"));
         assertEquals(MailErrorType.NOT_CONFIGURED, disabledEx.getErrorType());
+    }
+
+    @Test
+    void opensCircuitBreakerAfterRepeatedMailFailuresToProtectSesQuota() {
+        EmailProvider failingProvider = new EmailProvider() {
+            @Override
+            public String getProviderType() {
+                return "tencent";
+            }
+
+            @Override
+            public boolean isConfigured() {
+                return true;
+            }
+
+            @Override
+            public void send(EmailMessage message) {
+                throw new MailDeliveryException(MailErrorType.SEND_FAILED, "upstream error");
+            }
+        };
+
+        MailService mailService = new MailService(List.of(failingProvider));
+        ReflectionTestUtils.setField(mailService, "enabled", true);
+        ReflectionTestUtils.setField(mailService, "providerType", "tencent");
+        ReflectionTestUtils.setField(mailService, "rateLimitService", new RateLimitService());
+        ReflectionTestUtils.setField(mailService, "circuitBreakerFailureThreshold", 3);
+        ReflectionTestUtils.setField(mailService, "circuitBreakerCooldownSeconds", 120L);
+
+        for (int i = 0; i < 3; i++) {
+            MailDeliveryException ex = assertThrows(MailDeliveryException.class,
+                    () -> mailService.sendVerificationCode("cb@qq.com", "123456"));
+            assertTrue(ex.getMessage().contains("upstream error"));
+        }
+
+        // 第 4 次触发熔断保护，直接拒绝而不再调用上游
+        MailDeliveryException tripped = assertThrows(MailDeliveryException.class,
+                () -> mailService.sendVerificationCode("cb@qq.com", "123456"));
+        assertTrue(tripped.getMessage().contains("保护性限流"));
     }
 
     private static TencentCloudEmailProvider createTencentProviderWithMockSdk(SesClient sesClient) throws Exception {

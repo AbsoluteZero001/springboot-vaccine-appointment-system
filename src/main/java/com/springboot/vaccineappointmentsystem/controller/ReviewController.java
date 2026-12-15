@@ -2,10 +2,12 @@ package com.springboot.vaccineappointmentsystem.controller;
 
 import com.springboot.vaccineappointmentsystem.entity.Review;
 import com.springboot.vaccineappointmentsystem.service.ReviewService;
+import com.springboot.vaccineappointmentsystem.service.security.AuthSecurityHelper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.HashMap;
@@ -19,15 +21,27 @@ public class ReviewController {
     @Autowired
     private ReviewService reviewService;
 
+    @Autowired(required = false)
+    private AuthSecurityHelper authSecurityHelper;
+
+    private void requireOwnerOrAdmin(Long userId) {
+        if (authSecurityHelper != null) {
+            authSecurityHelper.requireOwnerOrAdmin(SecurityContextHolder.getContext().getAuthentication(), userId);
+        }
+    }
+
     @PostMapping
     public ResponseEntity<?> createReview(@RequestBody Map<String, Object> payload) {
         try {
             Long userId = Long.valueOf(payload.get("userId").toString());
+            requireOwnerOrAdmin(userId);
             Long vaccineId = Long.valueOf(payload.get("vaccineId").toString());
             Integer rating = Integer.valueOf(payload.get("rating").toString());
             String content = payload.get("content") != null ? payload.get("content").toString() : null;
             Review review = reviewService.createReview(userId, vaccineId, rating, content);
             return ResponseEntity.status(HttpStatus.CREATED).body(review);
+        } catch (AccessDeniedException e) {
+            throw e;
         } catch (RuntimeException e) {
             Map<String, String> error = new HashMap<>();
             error.put("error", e.getMessage());
@@ -42,6 +56,7 @@ public class ReviewController {
 
     @GetMapping("/user/{userId}")
     public ResponseEntity<List<Review>> getReviewsByUser(@PathVariable Long userId) {
+        requireOwnerOrAdmin(userId);
         return ResponseEntity.ok(reviewService.getReviewsByUser(userId));
     }
 

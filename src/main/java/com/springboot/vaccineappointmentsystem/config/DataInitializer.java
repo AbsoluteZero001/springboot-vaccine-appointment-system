@@ -27,6 +27,7 @@ public class DataInitializer implements ApplicationRunner {
     public void run(ApplicationArguments args) {
         dropTypeColumnIfExists();
         migrateRoleColumn();
+        migrateAuthSchema();
         seedAdminIfEmpty();
         seedVaccinesIfEmpty();
         seedVaccinePrices();
@@ -68,6 +69,94 @@ public class DataInitializer implements ApplicationRunner {
         }
     }
 
+    /**
+     * 最小化认证体系数据库迁移（幂等、非破坏性，保护历史用户数据）。
+     */
+    private void migrateAuthSchema() {
+        try {
+            // 1. 允许手机号为空（选填）
+            String phoneNullable = jdbcTemplate.queryForObject(
+                    "SELECT IS_NULLABLE FROM information_schema.COLUMNS " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_user' AND COLUMN_NAME = 'phone'",
+                    String.class);
+            if ("NO".equalsIgnoreCase(phoneNullable)) {
+                jdbcTemplate.execute("ALTER TABLE sys_user MODIFY COLUMN phone VARCHAR(20) NULL");
+                log.info("已将 sys_user.phone 迁移为可空（选填）");
+            }
+        } catch (Exception e) {
+            log.debug("跳过 sys_user.phone 可空检查: {}", e.getMessage());
+        }
+
+        try {
+            // 2. 将空白字符串规范化为 NULL，避免 UNIQUE 索引冲突
+            jdbcTemplate.update("UPDATE sys_user SET phone = NULL WHERE phone IS NOT NULL AND TRIM(phone) = ''");
+            jdbcTemplate.update("UPDATE sys_user SET email = NULL WHERE email IS NOT NULL AND TRIM(email) = ''");
+
+            // 3. 安全规范化现有邮箱为小写（仅在无大小写碰撞时执行）
+            Integer emailCaseConflicts = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM (SELECT LOWER(TRIM(email)) AS e FROM sys_user " +
+                            "WHERE email IS NOT NULL GROUP BY LOWER(TRIM(email)) HAVING COUNT(*) > 1) t",
+                    Integer.class);
+            if (emailCaseConflicts != null && emailCaseConflicts == 0) {
+                jdbcTemplate.update("UPDATE sys_user SET email = LOWER(TRIM(email)) " +
+                        "WHERE email IS NOT NULL AND BINARY email <> BINARY LOWER(TRIM(email))");
+            } else if (emailCaseConflicts != null && emailCaseConflicts > 0) {
+                log.warn("检测到 {} 组邮箱存在大小写重复，跳过自动小写规范化与唯一索引创建，请管理员手动排查", emailCaseConflicts);
+            }
+
+            // 4. 确保 email 唯一索引存在
+            Integer emailUniqueIdxCount = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.STATISTICS " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_user' " +
+                            "AND COLUMN_NAME = 'email' AND NON_UNIQUE = 0",
+                    Integer.class);
+            if (emailUniqueIdxCount != null && emailUniqueIdxCount == 0
+                    && (emailCaseConflicts == null || emailCaseConflicts == 0)) {
+                jdbcTemplate.execute("ALTER TABLE sys_user ADD UNIQUE KEY uk_sys_user_email (email)");
+                log.info("已为 sys_user.email 添加唯一索引 uk_sys_user_email");
+            }
+
+            // 5. 确保 account_status 与 create_time 索引存在
+            ensureIndex("sys_user", "idx_sys_user_account_status", "account_status");
+            ensureIndex("sys_user", "idx_sys_user_create_time", "create_time");
+        } catch (Exception e) {
+            log.warn("sys_user 索引/规范化迁移提示: {}", e.getMessage());
+        }
+
+        try {
+            // 6. 填充新增字段默认值并兼容历史用户状态
+            jdbcTemplate.update("UPDATE sys_user SET phone_verified = 0 WHERE phone_verified IS NULL");
+            jdbcTemplate.update("UPDATE sys_user SET token_version = 0 WHERE token_version IS NULL");
+            jdbcTemplate.update(
+                    "UPDATE sys_user SET account_status = 'DISABLED' " +
+                            "WHERE (account_status IS NULL OR account_status = '') AND status = 0");
+            jdbcTemplate.update(
+                    "UPDATE sys_user SET account_status = 'PENDING_VERIFICATION' " +
+                            "WHERE (account_status IS NULL OR account_status = '') AND status = 1 " +
+                            "AND email IS NOT NULL AND email <> '' AND (email_verified IS NULL OR email_verified = 0)");
+            jdbcTemplate.update(
+                    "UPDATE sys_user SET account_status = 'ACTIVE' " +
+                            "WHERE account_status IS NULL OR account_status = ''");
+        } catch (Exception e) {
+            log.warn("sys_user 状态字段迁移提示: {}", e.getMessage());
+        }
+    }
+
+    private void ensureIndex(String tableName, String indexName, String columnName) {
+        try {
+            Integer count = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.STATISTICS " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?",
+                    Integer.class, tableName, indexName);
+            if (count != null && count == 0) {
+                jdbcTemplate.execute("CREATE INDEX " + indexName + " ON " + tableName + " (" + columnName + ")");
+                log.info("已为 {}.{} 创建索引 {}", tableName, columnName, indexName);
+            }
+        } catch (Exception e) {
+            log.debug("索引 {} 检查跳过: {}", indexName, e.getMessage());
+        }
+    }
+
     private void seedAdminIfEmpty() {
         try {
             Long count = jdbcTemplate.queryForObject(
@@ -82,8 +171,8 @@ public class DataInitializer implements ApplicationRunner {
 
         try {
             jdbcTemplate.update(
-                    "INSERT IGNORE INTO sys_user (username, password, phone, role, status, create_time, update_time) " +
-                            "VALUES ('admin', '$2b$10$o1DD40tNdnPaRQ0hW8pbT.l5/Ao3/EtvOcHU9p0rrpp/fiD/ST3Uq', '13800000000', 'ROLE_ADMIN', 1, NOW(), NOW())");
+                    "INSERT IGNORE INTO sys_user (username, password, phone, phone_verified, email_verified, role, status, account_status, token_version, create_time, update_time) " +
+                            "VALUES ('admin', '$2b$10$o1DD40tNdnPaRQ0hW8pbT.l5/Ao3/EtvOcHU9p0rrpp/fiD/ST3Uq', NULL, 0, 0, 'ROLE_ADMIN', 1, 'ACTIVE', 0, NOW(), NOW())");
             log.info("默认管理员账户已创建: admin / admin123");
         } catch (Exception e) {
             log.warn("管理员账户创建失败: {}", e.getMessage());

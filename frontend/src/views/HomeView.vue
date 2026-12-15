@@ -125,24 +125,34 @@
               <div :class="['login-tab-content', { active: activeTab === 'user-login' }]">
                 <form @submit.prevent="handleLogin">
                   <div class="form-group-enhanced">
-                    <label>用户名</label>
+                    <label>登录账号</label>
                     <div class="input-icon-wrap">
                       <span class="input-icon">👤</span>
-                      <input v-model="loginForm.username" class="form-control input-enhanced" placeholder="请输入用户名"
-                             required type="text"/>
+                      <input v-model="loginForm.account" autocomplete="username" class="form-control input-enhanced"
+                             maxlength="100" placeholder="请输入用户名 / 邮箱 / 手机号" required type="text"/>
                     </div>
                   </div>
                   <div class="form-group-enhanced">
-                    <label>密码</label>
+                    <div class="label-row">
+                      <label style="margin-bottom:0;">密码</label>
+                      <button class="link-btn" type="button" @click="openForgotModal">忘记密码？</button>
+                    </div>
                     <div class="input-icon-wrap">
                       <span class="input-icon">🔒</span>
-                      <input v-model="loginForm.password" class="form-control input-enhanced" placeholder="请输入密码"
-                             required type="password"/>
+                      <input v-model="loginForm.password" autocomplete="current-password" class="form-control input-enhanced"
+                             maxlength="72" placeholder="请输入密码" required type="password"/>
                     </div>
+                  </div>
+                  <div v-if="showLoginTurnstile" class="form-group-enhanced turnstile-box">
+                    <div ref="loginTurnstileEl"></div>
                   </div>
                   <LoginMessage :data="loginMsgData" />
                   <div class="btn-center-wrap">
                     <button class="btn btn-shimmer btn-login-submit" type="submit">登 录</button>
+                  </div>
+                  <div class="auth-quick-links">
+                    <span>还没有账号？</span>
+                    <button class="link-btn" type="button" @click="activeTab = 'user-register'">立即注册</button>
                   </div>
                 </form>
               </div>
@@ -152,27 +162,21 @@
                 <form @submit.prevent="handleRegister">
                   <div class="form-group-enhanced">
                     <label>用户名 <span class="label-required">*</span></label>
-                    <input v-model="regForm.username" class="form-control input-enhanced" placeholder="请设置用户名"
-                           required type="text"/>
-                  </div>
-                  <div class="form-group-enhanced">
-                    <label>密码 <span class="label-required">*</span></label>
-                    <input v-model="regForm.password" class="form-control input-enhanced"
-                           placeholder="请设置密码（至少6位）"
-                           required type="password" minlength="6"/>
-                  </div>
-                  <div class="form-group-enhanced">
-                    <label>手机号 <span class="label-required">*</span></label>
-                    <input v-model="regForm.phone" class="form-control input-enhanced"
-                           placeholder="用于接种通知与预约联系" required type="text"/>
+                    <input v-model="regForm.username" autocomplete="username" class="form-control input-enhanced"
+                           maxlength="50" placeholder="请设置用户名（2-50位，不含@）" required type="text"/>
                   </div>
                   <div class="form-group-enhanced">
                     <label>邮箱 <span class="label-required">*</span></label>
                     <div class="input-icon-wrap">
                       <span class="input-icon">✉️</span>
                       <input v-model="regForm.email" autocomplete="email" class="form-control input-enhanced"
-                             placeholder="支持 QQ / 163 / Outlook / Gmail / 企业邮箱等" required type="email"/>
+                             maxlength="100" placeholder="支持 QQ / 163 / Outlook / Gmail / 企业邮箱等" required type="email"/>
                     </div>
+                  </div>
+                  <div class="form-group-enhanced">
+                    <label>手机号 <span class="label-optional">（选填）</span></label>
+                    <input v-model="regForm.phone" autocomplete="tel" class="form-control input-enhanced"
+                           maxlength="20" placeholder="选填，可用于接种通知与手机号登录" type="text"/>
                   </div>
                   <div class="form-group-enhanced">
                     <label>邮箱验证码 <span class="label-required">*</span></label>
@@ -185,7 +189,20 @@
                     </div>
                     <p class="code-tip">系统将向您的邮箱发送 6 位验证码（10 分钟内有效），未收到请检查垃圾邮件</p>
                   </div>
-                  <p class="register-hint">性别、生日等资料可在登录后到「设置」完善；实名认证时会按身份证自动补全。</p>
+                  <div class="form-group-enhanced">
+                    <label>密码 <span class="label-required">*</span></label>
+                    <input v-model="regForm.password" autocomplete="new-password" class="form-control input-enhanced"
+                           maxlength="72" minlength="6" placeholder="请设置密码（6-72位）" required type="password"/>
+                  </div>
+                  <div class="form-group-enhanced">
+                    <label>确认密码 <span class="label-required">*</span></label>
+                    <input v-model="regForm.confirmPassword" autocomplete="new-password" class="form-control input-enhanced"
+                           maxlength="72" minlength="6" placeholder="请再次输入密码" required type="password"/>
+                  </div>
+                  <div v-if="showRegTurnstile" class="form-group-enhanced turnstile-box">
+                    <div ref="regTurnstileEl"></div>
+                  </div>
+                  <p class="register-hint">性别、生日等资料可在登录后到「个人资料」完善；实名认证时会按身份证自动补全。</p>
                   <LoginMessage :data="regMsgData" />
                   <div class="btn-center-wrap">
                     <button class="btn btn-shimmer btn-login-submit" type="submit">注 册</button>
@@ -201,13 +218,65 @@
 
     <SiteFooter />
 
+    <!-- Forgot Password Modal -->
+    <div v-if="showForgotModal" :class="['modal-overlay', { active: showForgotModal }]" @click.self="closeForgotModal">
+      <div class="modal-enhanced" style="max-width:460px;">
+        <div class="modal-header">
+          <div class="modal-header-left">
+            <span class="modal-header-icon">🔑</span>
+            <h3>找回密码（邮箱验证）</h3>
+          </div>
+          <button class="modal-close" type="button" @click="closeForgotModal">✕</button>
+        </div>
+        <div class="modal-body">
+          <p class="register-hint" style="margin-top:0;">
+            请输入账号绑定的已验证邮箱接收 6 位验证码重置密码（暂未接入短信找回服务）。
+          </p>
+          <form @submit.prevent="handleResetPassword">
+            <div class="form-group-enhanced">
+              <label>绑定邮箱 <span class="label-required">*</span></label>
+              <input v-model="forgotForm.email" autocomplete="email" class="form-control input-enhanced"
+                     maxlength="100" placeholder="请输入注册/绑定的邮箱地址" required type="email"/>
+            </div>
+            <div class="form-group-enhanced">
+              <label>邮箱验证码 <span class="label-required">*</span></label>
+              <div class="code-row">
+                <input v-model="forgotForm.emailCode" class="form-control input-enhanced" inputmode="numeric"
+                       maxlength="6" placeholder="6 位数字验证码" required type="text"/>
+                <button :disabled="!canSendForgotCode" class="btn-code" type="button" @click="handleSendForgotCode">
+                  {{ forgotCodeButtonText }}
+                </button>
+              </div>
+            </div>
+            <div class="form-group-enhanced">
+              <label>新密码 <span class="label-required">*</span></label>
+              <input v-model="forgotForm.newPassword" autocomplete="new-password" class="form-control input-enhanced"
+                     maxlength="72" minlength="6" placeholder="请设置新密码（6-72位）" required type="password"/>
+            </div>
+            <div class="form-group-enhanced">
+              <label>确认新密码 <span class="label-required">*</span></label>
+              <input v-model="forgotForm.confirmPassword" autocomplete="new-password" class="form-control input-enhanced"
+                     maxlength="72" minlength="6" placeholder="请再次输入新密码" required type="password"/>
+            </div>
+            <div v-if="securityConfig.turnstileEnabled" class="form-group-enhanced turnstile-box">
+              <div ref="forgotTurnstileEl"></div>
+            </div>
+            <LoginMessage :data="forgotMsgData" />
+            <div class="btn-center-wrap" style="margin-top:8px;">
+              <button class="btn btn-shimmer btn-login-submit" type="submit">确认重置密码</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
     <!-- Alert container for inline alerts -->
     <ModalMessage ref="alertRef"/>
   </div>
 </template>
 
 <script setup>
-import {computed, onMounted, onUnmounted, reactive, ref} from 'vue'
+import {computed, nextTick, onMounted, onUnmounted, reactive, ref, watch} from 'vue'
 import {useRouter} from 'vue-router'
 import SiteHeader from '@/components/SiteHeader.vue'
 import SiteFooter from '@/components/SiteFooter.vue'
@@ -223,30 +292,128 @@ const alertRef = ref(null)
 
 const activeTab = ref('user-login')
 
-const loginForm = reactive({ username: '', password: '' })
+const loginForm = reactive({ account: '', password: '' })
 const regForm = reactive({
   username: '',
   password: '',
+  confirmPassword: '',
   phone: '',
   email: '',
   emailCode: ''
 })
 
+const showForgotModal = ref(false)
+const forgotForm = reactive({
+  email: '',
+  emailCode: '',
+  newPassword: '',
+  confirmPassword: ''
+})
+
 const loginMsgData = ref(null)
 const regMsgData = ref(null)
+const forgotMsgData = ref(null)
+
+// ── Turnstile 人机验证 ─────────────────────────────────────
+const securityConfig = reactive({
+  turnstileEnabled: false,
+  turnstileMode: 'off',
+  turnstileSiteKey: ''
+})
+const loginCaptchaTriggered = ref(false)
+const regCaptchaTriggered = ref(false)
+const loginTurnstileToken = ref('')
+const regTurnstileToken = ref('')
+const forgotTurnstileToken = ref('')
+const loginTurnstileEl = ref(null)
+const regTurnstileEl = ref(null)
+const forgotTurnstileEl = ref(null)
+let loginWidgetId = null
+let regWidgetId = null
+let forgotWidgetId = null
+
+const showLoginTurnstile = computed(() =>
+  securityConfig.turnstileEnabled && (securityConfig.turnstileMode === 'always' || loginCaptchaTriggered.value)
+)
+const showRegTurnstile = computed(() =>
+  securityConfig.turnstileEnabled && (securityConfig.turnstileMode === 'always' || regCaptchaTriggered.value)
+)
+
+function ensureTurnstileScript() {
+  if (!securityConfig.turnstileEnabled || !securityConfig.turnstileSiteKey) return Promise.resolve(false)
+  if (window.turnstile) return Promise.resolve(true)
+  return new Promise((resolve) => {
+    const existing = document.querySelector('script[data-turnstile-api]')
+    if (existing) {
+      existing.addEventListener('load', () => resolve(Boolean(window.turnstile)))
+      return
+    }
+    const script = document.createElement('script')
+    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
+    script.async = true
+    script.defer = true
+    script.dataset.turnstileApi = '1'
+    script.onload = () => resolve(Boolean(window.turnstile))
+    script.onerror = () => resolve(false)
+    document.head.appendChild(script)
+  })
+}
+
+async function renderTurnstileWidget(targetEl, currentWidgetId, onToken) {
+  if (!securityConfig.turnstileEnabled || !securityConfig.turnstileSiteKey || !targetEl) return currentWidgetId
+  const ready = await ensureTurnstileScript()
+  if (!ready || !window.turnstile) return currentWidgetId
+  if (currentWidgetId !== null) {
+    window.turnstile.reset(currentWidgetId)
+    return currentWidgetId
+  }
+  return window.turnstile.render(targetEl, {
+    sitekey: securityConfig.turnstileSiteKey,
+    callback: (token) => onToken(token),
+    'expired-callback': () => onToken('')
+  })
+}
+
+watch(showLoginTurnstile, async (visible) => {
+  if (visible) {
+    await nextTick()
+    loginWidgetId = await renderTurnstileWidget(loginTurnstileEl.value, loginWidgetId, (t) => { loginTurnstileToken.value = t })
+  }
+})
+
+watch(showRegTurnstile, async (visible) => {
+  if (visible) {
+    await nextTick()
+    regWidgetId = await renderTurnstileWidget(regTurnstileEl.value, regWidgetId, (t) => { regTurnstileToken.value = t })
+  }
+})
 
 // ── 邮箱验证码 ───────────────────────────────────────────
 const EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\.(?:[A-Za-z]{2,}|xn--[A-Za-z0-9]+)$/
+const PHONE_RE = /^1[3-9]\d{9}$/
 const codeSending = ref(false)
 const countdown = ref(0)
 const codeSentEmail = ref('')
 let countdownTimer = null
+
+const forgotCodeSending = ref(false)
+const forgotCountdown = ref(0)
+const forgotSentEmail = ref('')
+let forgotCountdownTimer = null
 
 const emailChanged = computed(() => regForm.email.trim().toLowerCase() !== codeSentEmail.value)
 const canSendCode = computed(() => !codeSending.value && (countdown.value <= 0 || emailChanged.value))
 const codeButtonText = computed(() => {
   if (codeSending.value) return '发送中...'
   if (countdown.value > 0 && !emailChanged.value) return `${countdown.value} 秒后重发`
+  return '获取验证码'
+})
+
+const forgotEmailChanged = computed(() => forgotForm.email.trim().toLowerCase() !== forgotSentEmail.value)
+const canSendForgotCode = computed(() => !forgotCodeSending.value && (forgotCountdown.value <= 0 || forgotEmailChanged.value))
+const forgotCodeButtonText = computed(() => {
+  if (forgotCodeSending.value) return '发送中...'
+  if (forgotCountdown.value > 0 && !forgotEmailChanged.value) return `${forgotCountdown.value} 秒后重发`
   return '获取验证码'
 })
 
@@ -267,6 +434,23 @@ function startCountdown(seconds) {
   }, 1000)
 }
 
+function clearForgotCountdown() {
+  if (forgotCountdownTimer) {
+    clearInterval(forgotCountdownTimer)
+    forgotCountdownTimer = null
+  }
+  forgotCountdown.value = 0
+}
+
+function startForgotCountdown(seconds) {
+  clearForgotCountdown()
+  forgotCountdown.value = Math.max(1, Math.ceil(seconds || 60))
+  forgotCountdownTimer = setInterval(() => {
+    forgotCountdown.value -= 1
+    if (forgotCountdown.value <= 0) clearForgotCountdown()
+  }, 1000)
+}
+
 async function handleSendCode() {
   const email = regForm.email.trim()
   regMsgData.value = null
@@ -281,12 +465,15 @@ async function handleSendCode() {
   codeSending.value = true
   let result
   try {
-    result = await auth.sendEmailCode(email)
+    result = await auth.sendEmailCode(email, 'REGISTER', regTurnstileToken.value || null)
   } finally {
     codeSending.value = false
   }
 
   if (result.error) {
+    if (result.captchaRequired) {
+      regCaptchaTriggered.value = true
+    }
     regMsgData.value = {error: result.error}
     if (result.retryAfter > 0) startCountdown(result.retryAfter)
     showAlert(result.error, 'error')
@@ -301,23 +488,120 @@ async function handleSendCode() {
   startCountdown(result.resendAfter || 60)
 }
 
+async function handleSendForgotCode() {
+  const email = forgotForm.email.trim()
+  forgotMsgData.value = null
+  if (!email) {
+    forgotMsgData.value = {error: '请输入绑定邮箱地址'}
+    return
+  }
+  if (!EMAIL_RE.test(email)) {
+    forgotMsgData.value = {error: '邮箱格式不正确'}
+    return
+  }
+  forgotCodeSending.value = true
+  let result
+  try {
+    result = await auth.sendEmailCode(email, 'PASSWORD_RESET', forgotTurnstileToken.value || null)
+  } finally {
+    forgotCodeSending.value = false
+  }
+  if (result.error) {
+    forgotMsgData.value = {error: result.error}
+    if (result.retryAfter > 0) startForgotCountdown(result.retryAfter)
+    return
+  }
+  forgotSentEmail.value = email.toLowerCase()
+  showAlert(`若邮箱已绑定有效账户，重置验证码已发送至 ${result.maskedEmail}`, 'success')
+  startForgotCountdown(result.resendAfter || 60)
+}
+
+async function openForgotModal() {
+  forgotMsgData.value = null
+  if (loginForm.account.includes('@')) {
+    forgotForm.email = loginForm.account.trim()
+  }
+  showForgotModal.value = true
+  if (securityConfig.turnstileEnabled) {
+    await nextTick()
+    forgotWidgetId = await renderTurnstileWidget(forgotTurnstileEl.value, forgotWidgetId, (t) => { forgotTurnstileToken.value = t })
+  }
+}
+
+function closeForgotModal() {
+  showForgotModal.value = false
+  forgotMsgData.value = null
+}
+
+async function handleResetPassword() {
+  forgotMsgData.value = null
+  if (!EMAIL_RE.test(forgotForm.email.trim())) {
+    forgotMsgData.value = {error: '请输入有效的邮箱地址'}
+    return
+  }
+  if (!/^\d{6}$/.test(forgotForm.emailCode.trim())) {
+    forgotMsgData.value = {error: '请输入 6 位数字验证码'}
+    return
+  }
+  if (forgotForm.newPassword.length < 6) {
+    forgotMsgData.value = {error: '新密码长度至少 6 位'}
+    return
+  }
+  if (forgotForm.newPassword !== forgotForm.confirmPassword) {
+    forgotMsgData.value = {error: '两次输入的新密码不一致'}
+    return
+  }
+
+  const result = await auth.resetPassword({
+    email: forgotForm.email.trim(),
+    emailCode: forgotForm.emailCode.trim(),
+    newPassword: forgotForm.newPassword,
+    confirmPassword: forgotForm.confirmPassword,
+    turnstileToken: forgotTurnstileToken.value || undefined
+  })
+  if (result.error) {
+    forgotMsgData.value = {error: result.error}
+    return
+  }
+  showAlert('密码重置成功，请使用新密码登录', 'success')
+  loginForm.account = forgotForm.email.trim()
+  loginForm.password = ''
+  forgotForm.email = ''
+  forgotForm.emailCode = ''
+  forgotForm.newPassword = ''
+  forgotForm.confirmPassword = ''
+  clearForgotCountdown()
+  closeForgotModal()
+  activeTab.value = 'user-login'
+}
+
 function showAlert(message, type = 'success') {
   alertRef.value?.showModal(message, type)
 }
 
 async function handleLogin() {
-  const result = await auth.login(loginForm.username, loginForm.password)
+  const result = await auth.login(
+    loginForm.account.trim(),
+    loginForm.password,
+    loginTurnstileToken.value || null
+  )
   if (!result.error && !result.frozen) {
     loginMsgData.value = null
-    showAlert('登录成功！')
+    showAlert('登录成功！正在跳转...')
     setTimeout(() => {
       if (auth.isAdmin) router.push('/admin')
       else router.push('/dashboard')
-    }, 1000)
+    }, 800)
   } else {
+    if (result.captchaRequired) {
+      loginCaptchaTriggered.value = true
+      if (loginWidgetId !== null && window.turnstile) {
+        window.turnstile.reset(loginWidgetId)
+      }
+    }
     loginMsgData.value = result
     if (result.frozen) {
-      showAlert(`账户已锁定，${result.freezeSeconds || 0} 秒后重试`, 'error')
+      showAlert(`安全冷却中，请 ${result.freezeSeconds || 0} 秒后重试`, 'error')
     } else if (result.error) {
       showAlert(result.error, 'error')
     }
@@ -326,8 +610,13 @@ async function handleLogin() {
 
 async function handleRegister() {
   regMsgData.value = null
-  if (!regForm.phone.trim()) {
-    regMsgData.value = {error: '手机号不能为空'}
+  const username = regForm.username.trim()
+  if (!username || username.length < 2) {
+    regMsgData.value = {error: '用户名至少需要 2 个字符'}
+    return
+  }
+  if (username.includes('@')) {
+    regMsgData.value = {error: '用户名不可包含 @ 符号'}
     return
   }
   const email = regForm.email.trim()
@@ -339,41 +628,81 @@ async function handleRegister() {
     regMsgData.value = {error: '邮箱格式不正确，请填写真实可收信的邮箱'}
     return
   }
+  const rawPhone = regForm.phone.trim().replace(/[\s\-()]/g, '')
+  if (rawPhone && !PHONE_RE.test(rawPhone.replace(/^(\+86|0086|86)/, ''))) {
+    regMsgData.value = {error: '手机号格式不正确，请填写 11 位有效手机号或留空'}
+    return
+  }
   if (!/^\d{6}$/.test(regForm.emailCode.trim())) {
     regMsgData.value = {error: '请输入 6 位邮箱验证码'}
     return
   }
-  const result = await auth.registerUser({
-    username: regForm.username,
+  if (regForm.password.length < 6) {
+    regMsgData.value = {error: '密码长度至少 6 位'}
+    return
+  }
+  if (regForm.password !== regForm.confirmPassword) {
+    regMsgData.value = {error: '两次输入的密码不一致'}
+    return
+  }
+
+  const payload = {
+    username,
     password: regForm.password,
-    phone: regForm.phone,
+    confirmPassword: regForm.confirmPassword,
     email,
     emailCode: regForm.emailCode.trim()
-  })
+  }
+  if (rawPhone) {
+    payload.phone = rawPhone
+  }
+  if (regTurnstileToken.value) {
+    payload.turnstileToken = regTurnstileToken.value
+  }
+
+  const result = await auth.registerUser(payload)
   if (!result.error) {
     regMsgData.value = null
-    showAlert('注册成功！请登录，登录后可在「设置」完善资料', 'success')
+    showAlert('注册成功！请使用用户名、邮箱或手机号登录', 'success')
+    loginForm.account = username
+    loginForm.password = ''
     activeTab.value = 'user-login'
     regForm.username = ''
     regForm.password = ''
+    regForm.confirmPassword = ''
     regForm.phone = ''
     regForm.email = ''
     regForm.emailCode = ''
     codeSentEmail.value = ''
     clearCountdown()
   } else {
+    if (result.captchaRequired) {
+      regCaptchaTriggered.value = true
+    }
     regMsgData.value = result
   }
 }
 
-onMounted(() => {
+onMounted(async () => {
   if (auth.isLoggedIn) {
     if (auth.isAdmin) router.replace('/admin')
     else router.replace('/dashboard')
+    return
+  }
+  const cfg = await auth.getSecurityConfig()
+  securityConfig.turnstileEnabled = Boolean(cfg.turnstileEnabled)
+  securityConfig.turnstileMode = cfg.turnstileMode || 'off'
+  securityConfig.turnstileSiteKey = cfg.turnstileSiteKey || ''
+  if (showLoginTurnstile.value) {
+    await nextTick()
+    loginWidgetId = await renderTurnstileWidget(loginTurnstileEl.value, loginWidgetId, (t) => { loginTurnstileToken.value = t })
   }
 })
 
-onUnmounted(() => clearCountdown())
+onUnmounted(() => {
+  clearCountdown()
+  clearForgotCountdown()
+})
 </script>
 
 <style scoped>
@@ -697,6 +1026,49 @@ onUnmounted(() => clearCountdown())
 .label-required {
   color: #e53e3e;
   margin-left: 2px;
+}
+
+.label-optional {
+  color: var(--gray-light);
+  font-weight: 400;
+  font-size: 0.78rem;
+}
+
+.label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--primary-color);
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.link-btn:hover {
+  text-decoration: underline;
+}
+
+.auth-quick-links {
+  margin-top: 12px;
+  text-align: center;
+  font-size: 0.84rem;
+  color: var(--gray-color);
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+}
+
+.turnstile-box {
+  display: flex;
+  justify-content: center;
 }
 
 /* 邮箱验证码行 */

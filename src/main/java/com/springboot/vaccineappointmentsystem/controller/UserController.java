@@ -1,18 +1,37 @@
 package com.springboot.vaccineappointmentsystem.controller;
 
+import com.springboot.vaccineappointmentsystem.config.JwtTokenProvider;
+import com.springboot.vaccineappointmentsystem.config.SecurityProperties;
 import com.springboot.vaccineappointmentsystem.entity.SysUser;
 import com.springboot.vaccineappointmentsystem.repository.SysUserRepository;
+import com.springboot.vaccineappointmentsystem.service.AuthAccountLookupService;
 import com.springboot.vaccineappointmentsystem.service.EmailVerificationService;
+import com.springboot.vaccineappointmentsystem.service.EmailVerificationService.VerificationPurpose;
 import com.springboot.vaccineappointmentsystem.service.FileStorageService;
+import com.springboot.vaccineappointmentsystem.service.TokenSessionService;
+import com.springboot.vaccineappointmentsystem.service.security.AuthSecurityHelper;
+import com.springboot.vaccineappointmentsystem.service.security.ClientIpResolver;
+import com.springboot.vaccineappointmentsystem.service.security.RateLimitService;
+import com.springboot.vaccineappointmentsystem.service.security.SecurityAuditService;
+import com.springboot.vaccineappointmentsystem.service.security.TurnstileVerificationService;
+import com.springboot.vaccineappointmentsystem.util.AccountIdentifierUtils;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.regex.Pattern;
 
 @RestController
@@ -31,85 +50,173 @@ public class UserController {
     @Autowired
     private EmailVerificationService emailVerificationService;
 
+    @Autowired(required = false)
+    private AuthAccountLookupService accountLookupService;
+
+    @Autowired(required = false)
+    private ClientIpResolver clientIpResolver;
+
+    @Autowired(required = false)
+    private RateLimitService rateLimitService;
+
+    @Autowired(required = false)
+    private TurnstileVerificationService turnstileVerificationService;
+
+    @Autowired(required = false)
+    private SecurityAuditService securityAuditService;
+
+    @Autowired(required = false)
+    private SecurityProperties securityProperties;
+
+    @Autowired(required = false)
+    private AuthSecurityHelper authSecurityHelper;
+
+    @Autowired(required = false)
+    private JwtTokenProvider jwtTokenProvider;
+
+    @Autowired(required = false)
+    private TokenSessionService tokenSessionService;
+
     private static final Pattern ID_CARD_PATTERN = Pattern.compile("^[1-9]\\d{5}(18|19|20)\\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\\d|3[01])\\d{3}[\\dXx]$");
-    private static final Pattern PHONE_PATTERN = Pattern.compile("^1[3-9]\\d{9}$");
     private static final long ONE_YEAR_SECONDS = 365L * 24 * 60 * 60;
 
     @PostMapping("/register")
-    public ResponseEntity<?> register(@RequestBody Map<String, Object> body) {
+    public ResponseEntity<?> register(@RequestBody Map<String, Object> body, HttpServletRequest request) {
+        String clientIp = resolveClientIp(request);
+        String deviceId = resolveDeviceId(body, request);
         try {
-            String username = trimToEmpty(body.get("username"));
-            String password = body.get("password") == null ? "" : (String) body.get("password");
-            String phone = trimToEmpty(body.get("phone"));
-            String email = EmailVerificationService.normalize(body.get("email") == null ? null : body.get("email").toString());
+            // 1. 人机验证（按策略触发）
+            if (turnstileVerificationService != null && turnstileVerificationService.isRequiredForRegister(clientIp)) {
+                String token = body.get("turnstileToken") == null ? null : body.get("turnstileToken").toString();
+                TurnstileVerificationService.VerificationOutcome outcome =
+                        turnstileVerificationService.verify(token, clientIp);
+                if (!outcome.success()) {
+                    Map<String, Object> captchaResp = new HashMap<>();
+                    captchaResp.put("error", outcome.message());
+                    captchaResp.put("captchaRequired", true);
+                    captchaResp.put("turnstileSiteKey", turnstileVerificationService.getSiteKey());
+                    return ResponseEntity.status(HttpStatus.FORBIDDEN).body(captchaResp);
+                }
+            }
+
+            // 2. 注册频率限制（同 IP 每小时最多 5 次 + 设备限流）
+            if (rateLimitService != null && rateLimitEnabled()) {
+                int ipMax = securityProperties != null ? securityProperties.getRateLimit().getRegisterIpPerHour() : 5;
+                RateLimitService.RateLimitDecision ipDecision =
+                        rateLimitService.tryAcquire("rl:reg:ip:" + clientIp, ipMax, Duration.ofHours(1));
+                if (!ipDecision.allowed()) {
+                    recordAudit(SecurityAuditService.EVENT_RATE_LIMITED, clientIp, "register", null, false,
+                            "Register IP hourly limit exceeded");
+                    return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                            .header(HttpHeaders.RETRY_AFTER, String.valueOf(ipDecision.retryAfterSeconds()))
+                            .body(Map.of("error", "注册请求过于频繁，请稍后再试", "retryAfter", ipDecision.retryAfterSeconds()));
+                }
+                if (deviceId != null) {
+                    int devMax = securityProperties != null
+                            ? securityProperties.getRateLimit().getRegisterDevicePerHour() : 5;
+                    RateLimitService.RateLimitDecision devDecision =
+                            rateLimitService.tryAcquire("rl:reg:dev:" + deviceId, devMax, Duration.ofHours(1));
+                    if (!devDecision.allowed()) {
+                        recordAudit(SecurityAuditService.EVENT_RATE_LIMITED, clientIp, "register", null, false,
+                                "Register device hourly limit exceeded");
+                        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                                .header(HttpHeaders.RETRY_AFTER, String.valueOf(devDecision.retryAfterSeconds()))
+                                .body(Map.of("error", "当前设备注册过于频繁，请稍后再试", "retryAfter", devDecision.retryAfterSeconds()));
+                    }
+                }
+            }
+
+            String username = AccountIdentifierUtils.normalizeUsername(
+                    body.get("username") == null ? null : body.get("username").toString());
+            String password = body.get("password") == null ? "" : body.get("password").toString();
+            String confirmPassword = body.containsKey("confirmPassword") && body.get("confirmPassword") != null
+                    ? body.get("confirmPassword").toString()
+                    : null;
+            String rawPhone = body.get("phone") == null ? null : body.get("phone").toString();
+            String phone = AccountIdentifierUtils.normalizePhone(rawPhone);
+            String email = AccountIdentifierUtils.normalizeEmail(
+                    body.get("email") == null ? null : body.get("email").toString());
             String emailCode = trimToEmpty(body.get("emailCode"));
 
             if (username.isEmpty()) {
                 return badRequest("用户名不能为空");
             }
+            if (!AccountIdentifierUtils.isValidUsername(username)) {
+                return badRequest("用户名需为 2-50 位字母、数字、下划线、点、短横线或中文，且不可为邮箱或手机号格式");
+            }
             if (password.isBlank()) {
                 return badRequest("密码不能为空");
             }
-            if (phone.isEmpty()) {
-                return badRequest("手机号不能为空");
+            if (password.length() < 6 || password.length() > 72) {
+                return badRequest("密码长度须在 6-72 位之间");
+            }
+            if (confirmPassword != null && !password.equals(confirmPassword)) {
+                return badRequest("两次输入的密码不一致");
+            }
+            if (phone != null && !AccountIdentifierUtils.isValidPhone(phone)) {
+                return badRequest("手机号格式不正确，请填写 11 位有效手机号或留空");
             }
             if (email.isEmpty()) {
                 return badRequest("邮箱不能为空");
             }
-            if (!EmailVerificationService.isValidEmail(email)) {
+            if (!AccountIdentifierUtils.isValidEmail(email)) {
                 return badRequest("邮箱格式不正确，请填写真实可收信的邮箱");
             }
             if (emailCode.isEmpty()) {
                 return badRequest("请输入邮箱验证码");
             }
-            if (sysUserRepository.existsByUsername(username)) {
-                return badRequest("用户名已存在");
+
+            // 跨字段唯一性校验（禁止 username / email / phone 碰撞）
+            if (hasUsernameConflict(username, -1L)) {
+                return badRequest("用户名已存在或与其他账号标识冲突");
             }
-            if (sysUserRepository.existsByPhone(phone)) {
+            if (phone != null && hasPhoneConflict(phone, -1L)) {
                 return badRequest("手机号已注册");
             }
-            if (sysUserRepository.existsByEmail(email)) {
+            if (hasEmailConflict(email, -1L)) {
                 return badRequest("该邮箱已被注册");
             }
 
-            // 校验并消费邮箱验证码（一次性，校验成功立即失效）
+            // 校验并消费注册用途邮箱验证码（一次性、用途隔离、防参数绕过）
             EmailVerificationService.VerifyResult verifyResult =
-                    emailVerificationService.verifyAndConsume(email, emailCode);
+                    emailVerificationService.verifyAndConsume(VerificationPurpose.REGISTER, email, emailCode, clientIp);
             if (!verifyResult.success()) {
+                recordAudit(SecurityAuditService.EVENT_EMAIL_CODE_VERIFY_FAIL, clientIp, email, null, false,
+                        "REGISTER code invalid");
                 return badRequest(verifyResult.message());
             }
 
+            // 服务端强制初始安全状态，绝不采信前端传入的 role / status / emailVerified / phoneVerified
             SysUser user = new SysUser();
             user.setUsername(username);
             user.setPassword(passwordEncoder.encode(password));
             user.setPhone(phone);
+            user.setPhoneVerified(0);
             user.setEmail(email);
             user.setEmailVerified(1);
             user.setRole("ROLE_USER");
             user.setStatus(1);
-            user.setNickname(username); // 默认昵称等于用户名
-
-            if (body.get("gender") != null) {
-                user.setGender(((Number) body.get("gender")).intValue());
-            }
-            if (body.get("birthday") != null) {
-                user.setBirthday(java.time.LocalDate.parse((String) body.get("birthday")));
-            }
-            if (body.get("remark") != null) {
-                user.setRemark((String) body.get("remark"));
-            }
+            user.setAccountStatus("ACTIVE");
+            user.setTokenVersion(0);
+            user.setNickname(username);
 
             SysUser saved = sysUserRepository.save(user);
+            recordAudit(SecurityAuditService.EVENT_REGISTER_SUCCESS, clientIp, username, saved.getId(), true,
+                    "Registered with verified email");
 
             Map<String, Object> response = new HashMap<>();
             response.put("id", saved.getId());
             response.put("username", saved.getUsername());
             response.put("nickname", saved.getNickname());
+            response.put("phone", saved.getPhone());
+            response.put("phoneVerified", saved.getPhoneVerified());
             response.put("email", saved.getEmail());
             response.put("emailVerified", saved.getEmailVerified());
+            response.put("accountStatus", saved.getAccountStatus());
             response.put("message", "注册成功");
             return ResponseEntity.ok(response);
         } catch (RuntimeException e) {
+            recordAudit(SecurityAuditService.EVENT_REGISTER_FAIL, clientIp, "register", null, false, e.getMessage());
             return badRequest(e.getMessage());
         }
     }
@@ -119,25 +226,29 @@ public class UserController {
     }
 
     @GetMapping
+    @PreAuthorize("hasRole('ADMIN')")
     public List<SysUser> getAllUsers() {
         return sysUserRepository.findByRole("ROLE_USER");
     }
 
     @GetMapping("/{id}")
     public ResponseEntity<?> getUserById(@PathVariable Long id) {
+        requireOwnerOrAdmin(id);
         return sysUserRepository.findById(id)
                 .<ResponseEntity<?>>map(ResponseEntity::ok)
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
     @GetMapping("/username/{username}")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> getUserByUsername(@PathVariable String username) {
-        return sysUserRepository.findByUsername(username)
+        return sysUserRepository.findByUsernameIgnoreCase(username)
                 .<ResponseEntity<?>>map(ResponseEntity::ok)
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
     @PutMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> updateUser(@PathVariable Long id, @RequestBody Map<String, Object> body) {
         var opt = sysUserRepository.findById(id);
         if (opt.isEmpty()) {
@@ -145,20 +256,33 @@ public class UserController {
         }
         SysUser user = opt.get();
         if (body.get("status") != null) {
-            user.setStatus(((Number) body.get("status")).intValue());
+            int newStatus = ((Number) body.get("status")).intValue();
+            user.setStatus(newStatus);
+            if (newStatus == 0) {
+                user.setAccountStatus("DISABLED");
+                user.setTokenVersion((user.getTokenVersion() != null ? user.getTokenVersion() : 0) + 1);
+            } else if (user.isEmailPendingVerification()) {
+                user.setAccountStatus("PENDING_VERIFICATION");
+            } else {
+                user.setAccountStatus("ACTIVE");
+            }
         }
-        if (body.get("phone") != null) {
-            String phone = ((String) body.get("phone")).trim();
-            if (!PHONE_PATTERN.matcher(phone).matches()) {
+        if (body.containsKey("phone")) {
+            String phone = AccountIdentifierUtils.normalizePhone(
+                    body.get("phone") == null ? null : body.get("phone").toString());
+            if (phone != null && !AccountIdentifierUtils.isValidPhone(phone)) {
                 return badRequest("手机号格式不正确");
             }
-            if (!phone.equals(user.getPhone()) && sysUserRepository.existsByPhone(phone)) {
+            if (phone != null && hasPhoneConflict(phone, user.getId())) {
                 return badRequest("手机号已注册");
             }
-            user.setPhone(phone);
+            if (!java.util.Objects.equals(phone, user.getPhone())) {
+                user.setPhone(phone);
+                user.setPhoneVerified(0);
+            }
         }
         if (body.get("remark") != null) {
-            user.setRemark((String) body.get("remark"));
+            user.setRemark(body.get("remark").toString());
         }
         sysUserRepository.save(user);
         return ResponseEntity.ok(user);
@@ -168,12 +292,13 @@ public class UserController {
 
     @PutMapping("/{id}/profile")
     public ResponseEntity<?> updateProfile(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        requireOwnerOrAdmin(id);
         var opt = sysUserRepository.findById(id);
         if (opt.isEmpty()) return badRequest("用户未找到");
         SysUser user = opt.get();
 
         if (body.get("nickname") != null) {
-            String nickname = ((String) body.get("nickname")).trim();
+            String nickname = body.get("nickname").toString().trim();
             if (nickname.isBlank()) return badRequest("昵称不能为空");
             if (nickname.length() > 50) return badRequest("昵称最长50个字符");
             user.setNickname(nickname);
@@ -182,43 +307,116 @@ public class UserController {
             user.setGender(((Number) body.get("gender")).intValue());
         }
         if (body.get("birthday") != null) {
-            user.setBirthday(java.time.LocalDate.parse((String) body.get("birthday")));
+            String bday = body.get("birthday").toString().trim();
+            if (!bday.isEmpty()) {
+                user.setBirthday(java.time.LocalDate.parse(bday));
+            }
         }
-        if (body.get("phone") != null) {
-            String phone = ((String) body.get("phone")).trim();
-            if (!PHONE_PATTERN.matcher(phone).matches()) {
-                return badRequest("手机号格式不正确");
+        if (body.containsKey("phone")) {
+            String incomingPhone = AccountIdentifierUtils.normalizePhone(
+                    body.get("phone") == null ? null : body.get("phone").toString());
+            String existingPhone = AccountIdentifierUtils.normalizePhone(user.getPhone());
+            // 若用户已有绑定手机号且试图变更，禁止通过普通资料接口静默覆盖，必须走安全验证接口
+            if (existingPhone != null && !existingPhone.equals(incomingPhone)) {
+                return badRequest("变更已绑定手机号需要完成安全身份验证，请使用「变更手机号」入口");
             }
-            if (!phone.equals(user.getPhone()) && sysUserRepository.existsByPhone(phone)) {
-                return badRequest("手机号已注册");
+            if (existingPhone == null && incomingPhone != null) {
+                if (!AccountIdentifierUtils.isValidPhone(incomingPhone)) {
+                    return badRequest("手机号格式不正确");
+                }
+                if (hasPhoneConflict(incomingPhone, user.getId())) {
+                    return badRequest("手机号已注册");
+                }
+                user.setPhone(incomingPhone);
+                user.setPhoneVerified(0);
             }
-            user.setPhone(phone);
         }
         if (body.get("remark") != null) {
-            user.setRemark((String) body.get("remark"));
+            String remark = body.get("remark").toString();
+            if (remark.length() > 500) return badRequest("备注最长500个字符");
+            user.setRemark(remark);
         }
         sysUserRepository.save(user);
         return ResponseEntity.ok(user);
+    }
+
+    /**
+     * 安全变更绑定手机号：校验当前密码（如已绑定邮箱则同时校验邮箱安全验证码），且未接入短信服务时绝不伪造 phoneVerified=1。
+     */
+    @PutMapping("/{id}/phone")
+    public ResponseEntity<?> updatePhone(@PathVariable Long id,
+                                         @RequestBody(required = false) Map<String, String> body,
+                                         HttpServletRequest request) {
+        requireOwnerOrAdmin(id);
+        var opt = sysUserRepository.findById(id);
+        if (opt.isEmpty()) return badRequest("用户未找到");
+        SysUser user = opt.get();
+        if (body == null) return badRequest("请求参数不能为空");
+
+        if (user.getPhoneVerified() != null && user.getPhoneVerified() == 1) {
+            return badRequest("已通过短信认证的手机号变更需完成原手机号短信验证，当前系统暂未接入短信服务");
+        }
+
+        String currentPassword = body.get("currentPassword");
+        if (currentPassword == null || !passwordEncoder.matches(currentPassword, user.getPassword())) {
+            return badRequest("当前密码校验失败");
+        }
+
+        boolean alreadyHasPhone = user.getPhone() != null && !user.getPhone().isBlank();
+        boolean hasVerifiedEmail = user.getEmail() != null && !user.getEmail().isBlank()
+                && user.getEmailVerified() != null && user.getEmailVerified() == 1;
+        if (alreadyHasPhone && hasVerifiedEmail) {
+            String emailCode = body.get("emailCode");
+            if (emailCode == null || emailCode.isBlank()) {
+                return badRequest("更换已绑定手机号需输入邮箱安全验证码");
+            }
+            EmailVerificationService.VerifyResult verify = emailVerificationService.verifyAndConsume(
+                    VerificationPurpose.PHONE_CHANGE, user.getEmail(), emailCode, resolveClientIp(request));
+            if (!verify.success()) {
+                return badRequest(verify.message());
+            }
+        }
+
+        String newPhone = AccountIdentifierUtils.normalizePhone(body.get("phone"));
+        if (newPhone == null || !AccountIdentifierUtils.isValidPhone(newPhone)) {
+            return badRequest("手机号格式不正确，请输入 11 位有效手机号");
+        }
+        if (hasPhoneConflict(newPhone, user.getId())) {
+            return badRequest("手机号已被其他账户绑定");
+        }
+
+        user.setPhone(newPhone);
+        user.setPhoneVerified(0); // 未接入短信验证服务，明确标记为已绑定未验证
+        sysUserRepository.save(user);
+
+        return ResponseEntity.ok(Map.of(
+                "phone", newPhone,
+                "phoneVerified", 0,
+                "message", "手机号已绑定（当前未接入短信验证，状态为：已绑定未验证）"
+        ));
     }
 
     // ── Username modification (once per year) ────────────────────
 
     @PutMapping("/{id}/username")
     public ResponseEntity<?> updateUsername(@PathVariable Long id, @RequestBody Map<String, String> body) {
+        requireOwnerOrAdmin(id);
         var opt = sysUserRepository.findById(id);
         if (opt.isEmpty()) return badRequest("用户未找到");
         SysUser user = opt.get();
 
-        String newUsername = body.get("username");
-        if (newUsername == null || newUsername.trim().isBlank()) {
+        String newUsername = AccountIdentifierUtils.normalizeUsername(body.get("username"));
+        if (newUsername.isBlank()) {
             return badRequest("用户名不能为空");
         }
-        newUsername = newUsername.trim();
         if (newUsername.length() < 3 || newUsername.length() > 50) {
             return badRequest("用户名长度须在3-50个字符之间");
         }
-        if (!newUsername.equals(user.getUsername()) && sysUserRepository.existsByUsername(newUsername)) {
-            return badRequest("用户名已被占用");
+        if (!AccountIdentifierUtils.isValidUsername(newUsername)) {
+            return badRequest("用户名仅支持字母、数字、下划线、点、短横线或中文，且不可为邮箱或手机号格式");
+        }
+        if (hasUsernameConflict(newUsername, user.getId())) {
+            return badRequest("用户名已被占用或与其他账号标识冲突");
         }
 
         // Check 1-year cooldown
@@ -239,11 +437,23 @@ public class UserController {
         resp.put("username", newUsername);
         resp.put("lastUsernameChangeTime", user.getLastUsernameChangeTime().toString());
         resp.put("message", "用户名修改成功（每年仅可修改一次）");
+        if (jwtTokenProvider != null) {
+            String freshToken = jwtTokenProvider.generateAccessToken(user);
+            String refreshId = UUID.randomUUID().toString();
+            String freshRefresh = jwtTokenProvider.generateRefreshToken(user, refreshId);
+            if (tokenSessionService != null) {
+                tokenSessionService.storeRefreshToken(
+                        refreshId, user.getId(), freshRefresh, jwtTokenProvider.getRefreshExpirationMs());
+            }
+            resp.put("token", freshToken);
+            resp.put("refreshToken", freshRefresh);
+        }
         return ResponseEntity.ok(resp);
     }
 
     @PostMapping("/{id}/avatar")
     public ResponseEntity<?> uploadAvatar(@PathVariable Long id, @RequestParam("file") MultipartFile file) {
+        requireOwnerOrAdmin(id);
         try {
             if (file.isEmpty()) return badRequest("文件为空");
             String contentType = file.getContentType();
@@ -267,6 +477,7 @@ public class UserController {
 
     @PostMapping("/{id}/verify")
     public ResponseEntity<?> submitRealNameVerify(@PathVariable Long id, @RequestBody Map<String, String> body) {
+        requireOwnerOrAdmin(id);
         var opt = sysUserRepository.findById(id);
         if (opt.isEmpty()) return badRequest("用户未找到");
         SysUser user = opt.get();
@@ -290,22 +501,19 @@ public class UserController {
             return badRequest("身份证号格式不正确，请输入18位有效身份证号码");
         }
 
-        // 从身份证号第17位（倒数第2位）自动推导性别：奇数为男，偶数为女
         char genderDigitChar = idCard.charAt(16);
         if (Character.isDigit(genderDigitChar)) {
             int genderDigit = genderDigitChar - '0';
-            int derivedGender = (genderDigit % 2 == 1) ? 1 : 2; // 1=男 2=女
+            int derivedGender = (genderDigit % 2 == 1) ? 1 : 2;
             user.setGender(derivedGender);
         }
 
-        // 生日为空时，用身份证第 7-14 位（yyyyMMdd）自动补全，注册时无需用户填写
         if (user.getBirthday() == null) {
             try {
                 String birthDigits = idCard.substring(6, 14);
                 user.setBirthday(java.time.LocalDate.parse(birthDigits,
                         java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd")));
             } catch (RuntimeException ignored) {
-                // 日期非法时保持为空，由用户在设置页补填
             }
         }
 
@@ -323,6 +531,7 @@ public class UserController {
     }
 
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> deleteUser(@PathVariable Long id) {
         if (!sysUserRepository.existsById(id)) {
             return badRequest("用户未找到");
@@ -331,6 +540,78 @@ public class UserController {
         Map<String, String> response = new HashMap<>();
         response.put("message", "用户删除成功");
         return ResponseEntity.ok(response);
+    }
+
+    // ── Helpers ─────────────────────────────────────────────────
+
+    private void requireOwnerOrAdmin(Long targetUserId) {
+        if (authSecurityHelper == null) {
+            return;
+        }
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        authSecurityHelper.requireOwnerOrAdmin(auth, targetUserId);
+    }
+
+    private boolean hasUsernameConflict(String username, Long excludeUserId) {
+        if (accountLookupService != null) {
+            return accountLookupService.hasUsernameConflict(username, excludeUserId);
+        }
+        return sysUserRepository.existsByUsernameIgnoreCase(username)
+                || sysUserRepository.existsByEmailIgnoreCase(username)
+                || sysUserRepository.existsByPhone(username);
+    }
+
+    private boolean hasEmailConflict(String normalizedEmail, Long excludeUserId) {
+        if (accountLookupService != null) {
+            return accountLookupService.hasEmailConflict(normalizedEmail, excludeUserId);
+        }
+        return sysUserRepository.existsByEmailIgnoreCase(normalizedEmail)
+                || sysUserRepository.existsByUsernameIgnoreCase(normalizedEmail);
+    }
+
+    private boolean hasPhoneConflict(String normalizedPhone, Long excludeUserId) {
+        if (normalizedPhone == null) {
+            return false;
+        }
+        if (accountLookupService != null) {
+            return accountLookupService.hasPhoneConflict(normalizedPhone, excludeUserId);
+        }
+        return sysUserRepository.existsByPhone(normalizedPhone)
+                || sysUserRepository.existsByUsernameIgnoreCase(normalizedPhone);
+    }
+
+    private boolean rateLimitEnabled() {
+        return securityProperties == null || securityProperties.getRateLimit().isEnabled();
+    }
+
+    private String resolveClientIp(HttpServletRequest request) {
+        if (clientIpResolver != null) {
+            return clientIpResolver.resolve(request);
+        }
+        return request == null || request.getRemoteAddr() == null ? "unknown" : request.getRemoteAddr();
+    }
+
+    private String resolveDeviceId(Map<String, Object> body, HttpServletRequest request) {
+        Object fromBody = body == null ? null : body.get("deviceId");
+        if (fromBody != null && !fromBody.toString().isBlank()) {
+            String d = fromBody.toString().trim();
+            return d.length() <= 64 ? d : d.substring(0, 64);
+        }
+        if (request != null) {
+            String header = request.getHeader("X-Device-Id");
+            if (header != null && !header.isBlank()) {
+                String d = header.trim();
+                return d.length() <= 64 ? d : d.substring(0, 64);
+            }
+        }
+        return null;
+    }
+
+    private void recordAudit(String eventType, String clientIp, String target,
+                             Long userId, boolean success, String detail) {
+        if (securityAuditService != null) {
+            securityAuditService.recordEvent(eventType, clientIp, target, userId, success, detail);
+        }
     }
 
     private ResponseEntity<?> badRequest(String message) {

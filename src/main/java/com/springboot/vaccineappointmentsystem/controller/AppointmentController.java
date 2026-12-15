@@ -6,10 +6,13 @@ import com.springboot.vaccineappointmentsystem.entity.VaccinationRecord;
 import com.springboot.vaccineappointmentsystem.enums.AppointmentStatus;
 import com.springboot.vaccineappointmentsystem.repository.AppointmentRepository;
 import com.springboot.vaccineappointmentsystem.service.AppointmentService;
+import com.springboot.vaccineappointmentsystem.service.security.AuthSecurityHelper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
@@ -28,16 +31,29 @@ public class AppointmentController {
     @Autowired
     private AppointmentRepository appointmentRepository;
 
+    @Autowired(required = false)
+    private AuthSecurityHelper authSecurityHelper;
+
+    private void requireOwnerOrAdmin(Long userId) {
+        if (authSecurityHelper != null) {
+            Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+            authSecurityHelper.requireOwnerOrAdmin(auth, userId);
+        }
+    }
+
     @PostMapping
     public ResponseEntity<?> createAppointment(@RequestBody Map<String, Object> payload) {
         try {
             Long userId = Long.valueOf(payload.get("userId").toString());
+            requireOwnerOrAdmin(userId);
             Long vaccineId = Long.valueOf(payload.get("vaccineId").toString());
             LocalDateTime appointmentTime = LocalDateTime.parse(payload.get("appointmentTime").toString());
             Long familyMemberId = payload.get("familyMemberId") != null
                     ? Long.valueOf(payload.get("familyMemberId").toString()) : null;
             Appointment appointment = appointmentService.createAppointment(userId, vaccineId, appointmentTime, familyMemberId);
             return ResponseEntity.status(HttpStatus.CREATED).body(appointment);
+        } catch (org.springframework.security.access.AccessDeniedException e) {
+            throw e;
         } catch (RuntimeException e) {
             Map<String, String> error = new HashMap<>();
             error.put("error", e.getMessage());
@@ -51,25 +67,30 @@ public class AppointmentController {
 
     @GetMapping("/user/{userId}")
     public List<Appointment> getAppointmentsByUser(@PathVariable Long userId) {
+        requireOwnerOrAdmin(userId);
         return appointmentService.getAppointmentsByUser(userId);
     }
 
     @GetMapping("/vaccine/{vaccineId}")
+    @PreAuthorize("hasRole('ADMIN')")
     public List<Appointment> getAppointmentsByVaccine(@PathVariable Long vaccineId) {
         return appointmentService.getAppointmentsByVaccine(vaccineId);
     }
 
     @GetMapping
+    @PreAuthorize("hasRole('ADMIN')")
     public List<Appointment> getAllAppointments() {
         return appointmentService.getAllAppointments();
     }
 
     @GetMapping("/pending")
+    @PreAuthorize("hasRole('ADMIN')")
     public List<Appointment> getPendingAppointments() {
         return appointmentService.getPendingAppointments();
     }
 
     @GetMapping("/status/{status}")
+    @PreAuthorize("hasRole('ADMIN')")
     public List<Appointment> getAppointmentsByStatus(@PathVariable Integer status) {
         return appointmentService.getAppointmentsByStatus(AppointmentStatus.fromCode(status));
     }
@@ -78,6 +99,7 @@ public class AppointmentController {
     public ResponseEntity<?> getAppointmentById(@PathVariable Long id) {
         Optional<Appointment> appointmentOpt = appointmentService.getAppointmentById(id);
         if (appointmentOpt.isPresent()) {
+            requireOwnerOrAdmin(appointmentOpt.get().getUser().getId());
             return ResponseEntity.ok(appointmentOpt.get());
         } else {
             Map<String, String> error = new HashMap<>();
@@ -104,6 +126,7 @@ public class AppointmentController {
             error.put("error", "用户ID不能为空");
             return ResponseEntity.badRequest().body(error);
         }
+        requireOwnerOrAdmin(userId);
         try {
             Appointment appointment = appointmentService.cancelAppointment(id, userId);
             return ResponseEntity.ok(appointment);
@@ -160,6 +183,7 @@ public class AppointmentController {
     public ResponseEntity<?> payAppointment(@PathVariable Long id, @RequestBody Map<String, Object> payload) {
         try {
             Long userId = Long.valueOf(payload.get("userId").toString());
+            requireOwnerOrAdmin(userId);
             String remark = payload.get("remark") != null ? (String) payload.get("remark") : null;
             Appointment appointment = appointmentService.getAppointmentById(id)
                     .orElseThrow(() -> new RuntimeException("预约未找到"));
@@ -180,6 +204,8 @@ public class AppointmentController {
             }
             Appointment saved = appointmentRepository.save(appointment);
             return ResponseEntity.ok(saved);
+        } catch (org.springframework.security.access.AccessDeniedException e) {
+            throw e;
         } catch (RuntimeException e) {
             Map<String, String> error = new HashMap<>();
             error.put("error", e.getMessage());
@@ -193,9 +219,12 @@ public class AppointmentController {
     public ResponseEntity<?> rescheduleAppointment(@PathVariable Long id, @RequestBody Map<String, Object> payload) {
         try {
             Long userId = Long.valueOf(payload.get("userId").toString());
+            requireOwnerOrAdmin(userId);
             java.time.LocalDateTime newTime = java.time.LocalDateTime.parse(payload.get("newTime").toString());
             Appointment appointment = appointmentService.rescheduleAppointment(id, userId, newTime);
             return ResponseEntity.ok(appointment);
+        } catch (org.springframework.security.access.AccessDeniedException e) {
+            throw e;
         } catch (RuntimeException e) {
             Map<String, String> error = new HashMap<>();
             error.put("error", e.getMessage());

@@ -1,14 +1,19 @@
 package com.springboot.vaccineappointmentsystem.service;
 
+import com.springboot.vaccineappointmentsystem.service.EmailVerificationService.VerificationPurpose;
 import com.springboot.vaccineappointmentsystem.service.mail.EmailMessage;
 import com.springboot.vaccineappointmentsystem.service.mail.EmailProvider;
 import com.springboot.vaccineappointmentsystem.service.mail.MailDeliveryException;
 import com.springboot.vaccineappointmentsystem.service.mail.MailErrorType;
+import com.springboot.vaccineappointmentsystem.service.security.RateLimitService;
+import com.springboot.vaccineappointmentsystem.service.security.SecurityAuditService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -16,19 +21,26 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 邮件发送业务服务（注册邮箱验证码）。
+ * 邮件发送业务服务（验证码推送 + SES 异常熔断保护 + 发送审计）。
  *
- * <p>业务层仅依赖统一的 {@link EmailProvider} 接口，不直接耦合特定邮件服务商；
- * 通过 {@code app.mail.provider}（默认 {@code tencent}）即可切换底层投递实现，
- * 所有邮件均由系统统一发件身份向动态收件邮箱投递。</p>
+ * <p>业务层仅依赖统一的 {@link EmailProvider} 接口（默认复用腾讯云 SES 官方 SDK），
+ * 所有邮件均由系统统一发件身份向动态收件邮箱投递，日志与异常绝不泄露密钥或验证码明文。</p>
  */
 @Service
 public class MailService {
 
     private static final Logger log = LoggerFactory.getLogger(MailService.class);
     private static final String FRIENDLY_UNAVAILABLE_MSG = "系统邮件服务暂不可用，请稍后再试或联系管理员";
+    private static final String CIRCUIT_KEY = "cb:mail:ses:open";
+    private static final String FAIL_WINDOW_KEY = "cb:mail:ses:fails";
 
     private final Map<String, EmailProvider> providers;
+
+    @Autowired(required = false)
+    private RateLimitService rateLimitService;
+
+    @Autowired(required = false)
+    private SecurityAuditService securityAuditService;
 
     @Value("${app.mail.enabled:true}")
     private boolean enabled = true;
@@ -38,6 +50,12 @@ public class MailService {
 
     @Value("${app.mail.code-expire-seconds:600}")
     private int defaultExpireSeconds = 600;
+
+    @Value("${app.mail.circuit-breaker-failure-threshold:5}")
+    private int circuitBreakerFailureThreshold = 5;
+
+    @Value("${app.mail.circuit-breaker-cooldown-seconds:300}")
+    private long circuitBreakerCooldownSeconds = 300;
 
     public MailService(List<EmailProvider> emailProviders) {
         Map<String, EmailProvider> map = new LinkedHashMap<>();
@@ -60,30 +78,31 @@ public class MailService {
         return provider != null && provider.isConfigured();
     }
 
-    /** 当前配置的邮件提供商标识（如 smtp / aliyun / tencent / ses / sendgrid）。 */
+    /** 当前配置的邮件提供商标识（如 tencent / smtp）。 */
     public String getActiveProviderType() {
         return providerType == null ? "" : providerType.trim().toLowerCase(Locale.ROOT);
     }
 
-    /**
-     * 发送注册验证码邮件（使用默认有效期）。
-     *
-     * @param email 动态收件邮箱地址
-     * @param code  6 位验证码
-     */
     public void sendVerificationCode(String email, String code) {
         sendVerificationCode(email, code, defaultExpireSeconds);
     }
 
-    /**
-     * 发送注册验证码邮件。
-     *
-     * @param email         动态收件邮箱地址
-     * @param code          6 位验证码
-     * @param expireSeconds 有效期（秒）
-     * @throws MailDeliveryException 未配置、发件认证失败、地址无效或投递失败时抛出
-     */
     public void sendVerificationCode(String email, String code, int expireSeconds) {
+        sendVerificationCode(VerificationPurpose.REGISTER, email, code, expireSeconds, null);
+    }
+
+    /**
+     * 按场景发送验证码邮件（注册 / 密码重置 / 邮箱绑定等）。
+     *
+     * @param purpose       验证码用途
+     * @param email         动态收件邮箱地址
+     * @param code          6 位数字验证码（仅瞬时用于构建模板参数，不写入日志与持久层）
+     * @param expireSeconds 有效期（秒）
+     * @param clientIp      客户端 IP（用于异常监控统计，可为空）
+     */
+    public void sendVerificationCode(VerificationPurpose purpose, String email, String code,
+                                     int expireSeconds, String clientIp) {
+        VerificationPurpose effectivePurpose = purpose == null ? VerificationPurpose.REGISTER : purpose;
         String recipient = EmailVerificationService.normalize(email);
         if (recipient.isEmpty() || !EmailVerificationService.isValidEmail(recipient)) {
             throw new MailDeliveryException(MailErrorType.INVALID_ADDRESS, "邮箱格式不正确，请填写真实可收信的邮箱");
@@ -98,6 +117,13 @@ public class MailService {
             throw new MailDeliveryException(MailErrorType.NOT_CONFIGURED, FRIENDLY_UNAVAILABLE_MSG);
         }
 
+        if (isCircuitOpen()) {
+            log.warn("邮件服务熔断保护生效中，已暂停发送至 {}", EmailVerificationService.maskEmail(recipient));
+            recordAudit(SecurityAuditService.EVENT_EMAIL_CODE_FAIL, clientIp, recipient, false,
+                    "Mail circuit breaker open");
+            throw new MailDeliveryException(MailErrorType.SEND_FAILED, "系统邮件服务保护性限流中，请稍后再试");
+        }
+
         EmailProvider provider = resolveActiveProvider();
         if (provider == null) {
             log.error("未找到类型为 [{}] 的邮件服务提供商，可用提供商: {}", getActiveProviderType(), providers.keySet());
@@ -110,12 +136,59 @@ public class MailService {
 
         EmailMessage message = new EmailMessage(
                 recipient,
-                "疫苗预约系统注册验证码",
-                buildPlainText(cleanCode, expireMinutes),
-                buildHtml(cleanCode, expireMinutes),
+                effectivePurpose.getMailSubject(),
+                buildPlainText(effectivePurpose, cleanCode, expireMinutes),
+                buildHtml(effectivePurpose, cleanCode, expireMinutes),
                 Map.of("code", cleanCode)
         );
-        provider.send(message);
+        try {
+            provider.send(message);
+            resetCircuitFailures();
+            recordAudit(SecurityAuditService.EVENT_EMAIL_CODE_SENT, clientIp, recipient, true,
+                    "purpose=" + effectivePurpose.name() + ",provider=" + getActiveProviderType());
+        } catch (MailDeliveryException e) {
+            handleProviderFailure(recipient, clientIp, effectivePurpose, e.getErrorType());
+            throw e;
+        } catch (RuntimeException e) {
+            handleProviderFailure(recipient, clientIp, effectivePurpose, MailErrorType.SEND_FAILED);
+            throw e;
+        }
+    }
+
+    private boolean isCircuitOpen() {
+        return rateLimitService != null && rateLimitService.getFlag(CIRCUIT_KEY) != null;
+    }
+
+    private void handleProviderFailure(String recipient, String clientIp,
+                                       VerificationPurpose purpose, MailErrorType errorType) {
+        recordAudit(SecurityAuditService.EVENT_EMAIL_CODE_FAIL, clientIp, recipient, false,
+                "purpose=" + purpose.name() + ",errorType=" + errorType.name());
+        if (rateLimitService == null || errorType == MailErrorType.INVALID_ADDRESS) {
+            return;
+        }
+        if (circuitBreakerFailureThreshold > 0) {
+            long fails = rateLimitService.increment(FAIL_WINDOW_KEY, Duration.ofMinutes(5));
+            if (fails >= circuitBreakerFailureThreshold) {
+                rateLimitService.setFlag(CIRCUIT_KEY, "1",
+                        Duration.ofSeconds(Math.max(30L, circuitBreakerCooldownSeconds)));
+                log.error("邮件发送短时间内连续异常 ({} 次)，触发自动暂停保护 {} 秒",
+                        fails, circuitBreakerCooldownSeconds);
+                recordAudit(SecurityAuditService.EVENT_CIRCUIT_BREAKER, clientIp, recipient, false,
+                        "SES/Mail circuit breaker opened after " + fails + " failures");
+            }
+        }
+    }
+
+    private void resetCircuitFailures() {
+        if (rateLimitService != null) {
+            rateLimitService.delete(FAIL_WINDOW_KEY);
+        }
+    }
+
+    private void recordAudit(String eventType, String clientIp, String recipient, boolean success, String detail) {
+        if (securityAuditService != null) {
+            securityAuditService.recordEvent(eventType, clientIp, recipient, null, success, detail);
+        }
     }
 
     private EmailProvider resolveActiveProvider() {
@@ -126,30 +199,30 @@ public class MailService {
         return providers.get(key);
     }
 
-    private String buildPlainText(String code, int expireMinutes) {
+    private String buildPlainText(VerificationPurpose purpose, String code, int expireMinutes) {
         return "您好！\n\n"
-                + "您正在注册疫苗预约系统账号，本次邮箱验证码为：" + code + "\n"
+                + "您正在进行疫苗预约系统「" + purpose.getSceneLabel() + "」操作，本次邮箱验证码为：" + code + "\n"
                 + "验证码 " + expireMinutes + " 分钟内有效，请勿泄露给他人。\n\n"
-                + "如果这不是您本人的操作，请忽略本邮件，您的邮箱不会被注册。\n\n"
+                + "如果这不是您本人的操作，请忽略本邮件。\n\n"
                 + "疫苗预约系统";
     }
 
-    private String buildHtml(String code, int expireMinutes) {
+    private String buildHtml(VerificationPurpose purpose, String code, int expireMinutes) {
         return "<div style=\"margin:0;padding:24px;background:#f4f7fb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;\">"
                 + "<div style=\"max-width:520px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 8px 24px rgba(15,23,42,0.08);\">"
                 + "<div style=\"background:linear-gradient(135deg,#4361ee,#4cc9f0);padding:26px 28px;color:#fff;\">"
                 + "<div style=\"font-size:18px;font-weight:700;letter-spacing:0.5px;\">疫苗预约系统</div>"
-                + "<div style=\"font-size:13px;opacity:0.85;margin-top:6px;\">国家免疫规划信息平台 · 邮箱验证</div>"
+                + "<div style=\"font-size:13px;opacity:0.85;margin-top:6px;\">国家免疫规划信息平台 · " + purpose.getSceneLabel() + "</div>"
                 + "</div>"
                 + "<div style=\"padding:28px;\">"
                 + "<p style=\"margin:0 0 10px;font-size:15px;color:#1f2937;\">您好！</p>"
-                + "<p style=\"margin:0 0 22px;font-size:14px;color:#4b5563;line-height:1.7;\">您正在注册疫苗预约系统账号，请在页面中输入以下验证码完成邮箱验证：</p>"
+                + "<p style=\"margin:0 0 22px;font-size:14px;color:#4b5563;line-height:1.7;\">您正在进行「" + purpose.getSceneLabel() + "」，请在页面中输入以下验证码完成验证：</p>"
                 + "<div style=\"text-align:center;margin:0 0 22px;\">"
                 + "<span style=\"display:inline-block;padding:14px 30px;font-size:30px;font-weight:700;letter-spacing:10px;color:#4361ee;background:#eef2ff;border:1px dashed #c7d2fe;border-radius:12px;\">" + code + "</span>"
                 + "</div>"
                 + "<p style=\"margin:0 0 18px;font-size:13px;color:#6b7280;line-height:1.7;\">验证码 <strong style=\"color:#ef4444;\">" + expireMinutes + " 分钟</strong>内有效，仅可使用一次。请勿将验证码转发或告知他人，工作人员不会向您索要验证码。</p>"
                 + "<div style=\"border-top:1px solid #eef2f7;padding-top:16px;font-size:12px;color:#9ca3af;line-height:1.7;\">"
-                + "如果这不是您本人的操作，请忽略本邮件，您的邮箱不会被注册。"
+                + "如果这不是您本人的操作，请忽略本邮件。"
                 + "</div>"
                 + "</div>"
                 + "</div>"

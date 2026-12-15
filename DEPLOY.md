@@ -90,3 +90,20 @@ curl -i -X POST http://127.0.0.1:8080/api/auth/email-code \
 3. 配置 HTTPS、域名和防火墙。
 4. 首次登录后立即修改默认管理员密码。
 5. 定期备份 MySQL 数据和 `UPLOAD_DIR` 目录。
+
+## 网络层与入口 DDoS 防护架构说明（需手动在云平台/宿主环境配置）
+
+Spring Boot 应用内部的 Redis 分布式限流与请求体拦截仅能保护应用线程与腾讯云 SES 额度，**无法抵御网络层大流量 SYN Flood / UDP Flood / 带宽耗尽型 DDoS**。针对当前部署架构（ECS + Nginx + Spring Boot 单体或 Docker Compose），上线前应按以下层次手工完成入口防护配置：
+
+1. **隐藏源站 IP + 接入 CDN / 边缘代理 / WAF（优先）**：
+   - 将域名（如 `vaccine.evezero.cn`）接入 **Cloudflare / 腾讯云 EdgeOne / 阿里云 ESA + WAF**，开启橙云代理或边缘清洗，避免 DNS 解析直接指向源站公网 IP。
+   - 在云安全组 / 防火墙中限制 `80 / 443` 端口仅放行 CDN/WAF 回源 IP 段，禁止任何公网直连源站 `8080 / 8081`、MySQL `3306` 或 Redis `6379`（后端绑定 `127.0.0.1` 或 Docker 内网）。
+   - 若源站真实 IP 曾直接暴露在 DNS 记录或证书透明度中，建议更换公网弹性 IP 后再切换回源。
+2. **开启腾讯云 DDoS 基础防护 / 高防与 WAF 规则**：
+   - 针对 `/api/auth/login`、`/api/auth/email-code`、`/api/users/register`、`/api/auth/password/reset` 配置 CC 防护速率策略与人机挑战规则。
+   - 如开启 Cloudflare Turnstile，请在 `.env` / 服务端环境文件中设置 `TURNSTILE_ENABLED=true`、`TURNSTILE_MODE=adaptive`（或 `always`）、`TURNSTILE_SITE_KEY` 与 `TURNSTILE_SECRET_KEY`。
+3. **宿主机 Nginx 入口限流与可信代理配置**：
+   - 已在 `docker/nginx/nginx.conf` 中预置 `limit_req_zone`（`auth_strict` 5r/m + `api_general` 15r/s）、`limit_conn_zone`（单 IP 并发 30）、超时限制与安全响应头；如使用宿主机独立 Nginx（如 `/etc/nginx/sites-enabled/`），请将相应 `limit_req_zone` 与 `location ~ ^/api/(auth/(login|email-code|password/reset|refresh)|users/register)$` 规则同步至宿主机配置。
+   - 若前端 Nginx 位于 CDN/WAF 之后，需在 Nginx 中通过 `set_real_ip_from <CDN回源CIDR>; real_ip_header X-Forwarded-For;` 恢复真实访客 IP，并在后端 `TRUSTED_PROXY_CIDRS` 中仅配置明确可信的代理网段（默认仅信任 `127.0.0.1/32,::1/128,172.16.0.0/12`），禁止无条件信任任意来源提交的 `X-Forwarded-For`。
+4. **数据库迁移**：
+   - 存量生产数据库升级前请先备份 `sys_user` 表；应用启动时 `DataInitializer` 会幂等执行非破坏性迁移，亦可在维护窗口手动审核执行 `database/migration_auth_upgrade.sql`。

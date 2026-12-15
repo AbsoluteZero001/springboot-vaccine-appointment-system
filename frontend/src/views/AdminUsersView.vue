@@ -32,14 +32,21 @@
                 <p>已实名</p>
               </div>
             </div>
+            <div class="banner-stat-card">
+              <span style="font-size:24px;">✉️</span>
+              <div class="banner-stat-info">
+                <h3>{{ emailVerifiedCount }}</h3>
+                <p>邮箱已验证</p>
+              </div>
+            </div>
           </div>
         </div>
       </div>
 
       <!-- Search -->
       <div style="margin-bottom:20px;">
-        <input v-model="searchQuery" class="form-control" placeholder="🔍 搜索用户名、昵称、姓名、手机号或身份证号..."
-               type="text" style="max-width:500px;"/>
+        <input v-model="searchQuery" class="form-control" placeholder="🔍 搜索用户名、邮箱、昵称、姓名、手机号或身份证号..."
+               type="text" style="max-width:520px;"/>
       </div>
 
       <!-- Business Card Grid -->
@@ -79,7 +86,15 @@
             </div>
             <div class="bc-info-row">
               <span class="bc-label">手机</span>
-              <span class="bc-value">{{ user.phone || '—' }}</span>
+              <span class="bc-value">{{ displayPhone(user) }}</span>
+            </div>
+            <div class="bc-info-row">
+              <span class="bc-label">邮箱</span>
+              <span class="bc-value">{{ displayEmail(user) }}</span>
+            </div>
+            <div class="bc-info-row">
+              <span class="bc-label">注册时间</span>
+              <span class="bc-value">{{ formatDate(user.createTime) }}</span>
             </div>
             <div class="bc-info-row">
               <span class="bc-label">昵称</span>
@@ -140,7 +155,13 @@
               <div class="detail-item"><span class="detail-label">身份证号</span><span
                   class="detail-value">{{ selectedUser.idCard ? maskIdCard(selectedUser.idCard) : '—' }}</span></div>
               <div class="detail-item"><span class="detail-label">手机号</span><span
-                  class="detail-value">{{ selectedUser.phone || '—' }}</span></div>
+                  class="detail-value">{{ displayPhone(selectedUser) }}</span></div>
+              <div class="detail-item"><span class="detail-label">邮箱</span><span
+                  class="detail-value">{{ displayEmail(selectedUser) }}</span></div>
+              <div class="detail-item"><span class="detail-label">账号状态</span><span
+                  class="detail-value">{{ displayAccountStatus(selectedUser) }}</span></div>
+              <div class="detail-item"><span class="detail-label">注册时间</span><span
+                  class="detail-value">{{ formatDate(selectedUser.createTime) }}</span></div>
               <div class="detail-item"><span class="detail-label">性别</span><span
                   class="detail-value">{{ displayGenderDetail(selectedUser) }}</span></div>
               <div class="detail-item"><span class="detail-label">生日</span><span
@@ -206,6 +227,7 @@ const filteredUsers = computed(() => {
   if (!q) return users.value
   return users.value.filter(u =>
       (u.username || '').toLowerCase().includes(q) ||
+      (u.email || '').toLowerCase().includes(q) ||
       (u.nickname || '').toLowerCase().includes(q) ||
       (u.realName || '').toLowerCase().includes(q) ||
       (u.phone || '').includes(q) ||
@@ -214,6 +236,28 @@ const filteredUsers = computed(() => {
 })
 
 const verifiedCount = computed(() => users.value.filter(u => u.isVerified === 1).length)
+const emailVerifiedCount = computed(() => users.value.filter(u => u.emailVerified === 1).length)
+
+function displayPhone(user) {
+  if (!user.phone) return '未绑定'
+  return user.phoneVerified === 1 ? `${user.phone} (已验证)` : `${user.phone} (未验证)`
+}
+
+function displayEmail(user) {
+  if (!user.email) return '未绑定'
+  return user.emailVerified === 1 ? `${user.email} ✓` : `${user.email} (未验证)`
+}
+
+function displayAccountStatus(user) {
+  if (user.status === 0 || user.accountStatus === 'DISABLED') return '已停用'
+  if (user.accountStatus === 'PENDING_VERIFICATION') return '待邮箱验证'
+  return '正常'
+}
+
+function formatDate(dt) {
+  if (!dt) return '—'
+  return dt.replace('T', ' ').substring(0, 16)
+}
 
 function showAlert(msg, type = 'success') {
   alertRef.value?.showModal(msg, type)

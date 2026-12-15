@@ -154,4 +154,40 @@ class EmailVerificationServiceTest {
         assertEquals("a*@qq.com", EmailVerificationService.maskEmail("ab@qq.com"));
         assertEquals("*@qq.com", EmailVerificationService.maskEmail("a@qq.com"));
     }
+
+    @Test
+    void isolatesPurposesAndDoesNotStorePlaintextCode() {
+        ReflectionTestUtils.setField(service, "resendIntervalSeconds", 0L);
+        ReflectionTestUtils.setField(service, "maxSendsPerDay", 20);
+        ReflectionTestUtils.setField(service, "maxSendsPerIpPerMinute", 20);
+        ReflectionTestUtils.setField(service, "maxSendsPerDevicePerHour", 20);
+        ReflectionTestUtils.setField(service, "globalMaxSendsPerMinute", 100);
+        ReflectionTestUtils.setField(service, "globalMaxSendsPerDay", 500);
+
+        EmailVerificationService.SendCodeResult reg = service.createCode(
+                EmailVerificationService.VerificationPurpose.REGISTER, "iso@qq.com", "10.0.0.9", "dev-1");
+        assertTrue(reg.success());
+
+        // 内部存储中绝不保存明文验证码
+        @SuppressWarnings("unchecked")
+        var storedMap = (java.util.Map<String, Object>) ReflectionTestUtils.getField(service, "localCodes");
+        assertNotNull(storedMap);
+        String entryStr = storedMap.values().iterator().next().toString();
+        assertFalse(entryStr.contains(reg.code()), "不得以明文存储验证码");
+
+        // 注册验证码不得用于重置密码
+        assertFalse(service.verifyAndConsume(
+                EmailVerificationService.VerificationPurpose.PASSWORD_RESET, "iso@qq.com", reg.code(), "10.0.0.9").success());
+
+        // 重发会覆盖旧验证码，使旧验证码失效
+        EmailVerificationService.SendCodeResult reg2 = service.createCode(
+                EmailVerificationService.VerificationPurpose.REGISTER, "iso@qq.com", "10.0.0.9", "dev-1");
+        assertTrue(reg2.success());
+        if (!reg.code().equals(reg2.code())) {
+            assertFalse(service.verifyAndConsume(
+                    EmailVerificationService.VerificationPurpose.REGISTER, "iso@qq.com", reg.code(), "10.0.0.9").success());
+        }
+        assertTrue(service.verifyAndConsume(
+                EmailVerificationService.VerificationPurpose.REGISTER, "iso@qq.com", reg2.code(), "10.0.0.9").success());
+    }
 }

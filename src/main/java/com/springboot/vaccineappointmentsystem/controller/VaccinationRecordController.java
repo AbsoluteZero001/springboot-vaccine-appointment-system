@@ -3,9 +3,12 @@ package com.springboot.vaccineappointmentsystem.controller;
 import com.springboot.vaccineappointmentsystem.entity.VaccinationRecord;
 import com.springboot.vaccineappointmentsystem.enums.VaccinationRecordStatus;
 import com.springboot.vaccineappointmentsystem.service.VaccinationRecordService;
+import com.springboot.vaccineappointmentsystem.service.security.AuthSecurityHelper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
@@ -21,7 +24,17 @@ public class VaccinationRecordController {
     @Autowired
     private VaccinationRecordService vaccinationRecordService;
 
+    @Autowired(required = false)
+    private AuthSecurityHelper authSecurityHelper;
+
+    private void requireOwnerOrAdmin(Long userId) {
+        if (authSecurityHelper != null) {
+            authSecurityHelper.requireOwnerOrAdmin(SecurityContextHolder.getContext().getAuthentication(), userId);
+        }
+    }
+
     @PostMapping
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> createRecord(@RequestBody Map<String, Object> payload) {
         try {
             Long appointmentId = Long.valueOf(payload.get("appointmentId").toString());
@@ -43,15 +56,18 @@ public class VaccinationRecordController {
 
     @GetMapping("/user/{userId}")
     public List<VaccinationRecord> getRecordsByUser(@PathVariable Long userId) {
+        requireOwnerOrAdmin(userId);
         return vaccinationRecordService.getRecordsByUser(userId);
     }
 
     @GetMapping("/vaccine/{vaccineId}")
+    @PreAuthorize("hasRole('ADMIN')")
     public List<VaccinationRecord> getRecordsByVaccine(@PathVariable Long vaccineId) {
         return vaccinationRecordService.getRecordsByVaccine(vaccineId);
     }
 
     @GetMapping("/status/{status}")
+    @PreAuthorize("hasRole('ADMIN')")
     public List<VaccinationRecord> getRecordsByStatus(@PathVariable Integer status) {
         return vaccinationRecordService.getRecordsByStatus(VaccinationRecordStatus.fromCode(status));
     }
@@ -60,6 +76,7 @@ public class VaccinationRecordController {
     public ResponseEntity<?> getRecordById(@PathVariable Long id) {
         Optional<VaccinationRecord> recordOpt = vaccinationRecordService.getRecordById(id);
         if (recordOpt.isPresent()) {
+            requireOwnerOrAdmin(recordOpt.get().getUser().getId());
             return ResponseEntity.ok(recordOpt.get());
         } else {
             Map<String, String> error = new HashMap<>();
@@ -69,6 +86,7 @@ public class VaccinationRecordController {
     }
 
     @PutMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> updateRecord(@PathVariable Long id, @RequestBody Map<String, Object> payload) {
         try {
             LocalDateTime vaccinationTime = payload.get("vaccinationTime") != null ?
@@ -90,6 +108,7 @@ public class VaccinationRecordController {
     }
 
     @PostMapping("/{id}/administer")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> markAsAdministered(@PathVariable Long id, @RequestBody Map<String, Object> payload) {
         try {
             LocalDateTime actualTime = payload.get("actualTime") != null ?

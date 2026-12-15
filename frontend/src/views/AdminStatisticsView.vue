@@ -174,6 +174,129 @@
             </tbody>
           </table>
         </div>
+
+        <!-- User Auth & Security Monitoring -->
+        <div class="section-title" style="margin-top:28px;margin-bottom:14px;">
+          <span style="font-size:20px;">🛡️</span>
+          <h3 style="margin:0;font-size:1.1rem;font-weight:700;">用户认证与安全防护统计（今日实时）</h3>
+        </div>
+
+        <div class="stats-overview-grid">
+          <div class="stat-card">
+            <div class="stat-card-icon" style="background: linear-gradient(135deg, #4361ee, #4cc9f0);">
+              <span>👥</span>
+            </div>
+            <div class="stat-card-body">
+              <h3>{{ secStats.totalUsers || 0 }}</h3>
+              <p>注册用户总数</p>
+            </div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-card-icon" style="background: linear-gradient(135deg, #16a34a, #22c55e);">
+              <span>✉️</span>
+            </div>
+            <div class="stat-card-body">
+              <h3>{{ secStats.emailVerifiedUsers || 0 }}</h3>
+              <p>已验证邮箱用户</p>
+            </div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-card-icon" style="background: linear-gradient(135deg, #f59e0b, #f8961e);">
+              <span>⏳</span>
+            </div>
+            <div class="stat-card-body">
+              <h3>{{ secStats.unverifiedUsers || 0 }}</h3>
+              <p>未验证邮箱用户</p>
+            </div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-card-icon" style="background: linear-gradient(135deg, #06b6d4, #3b82f6);">
+              <span>🆕</span>
+            </div>
+            <div class="stat-card-body">
+              <h3>{{ secStats.todayNewUsers || 0 }}</h3>
+              <p>今日新增用户</p>
+            </div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-card-icon" style="background: linear-gradient(135deg, #7209b7, #4361ee);">
+              <span>📨</span>
+            </div>
+            <div class="stat-card-body">
+              <h3>{{ secStats.dailyEmailCodeSends || 0 }}</h3>
+              <p>今日验证码发送量</p>
+            </div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-card-icon" style="background: linear-gradient(135deg, #10b981, #059669);">
+              <span>📈</span>
+            </div>
+            <div class="stat-card-body">
+              <h3>{{ Number(secStats.emailCodeSuccessRate ?? 100).toFixed(1) }}%</h3>
+              <p>验证码发送成功率</p>
+            </div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-card-icon" style="background: linear-gradient(135deg, #ef4444, #f72585);">
+              <span>🔐</span>
+            </div>
+            <div class="stat-card-body">
+              <h3>{{ secStats.dailyLoginFailures || 0 }}</h3>
+              <p>今日登录失败次数</p>
+            </div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-card-icon" style="background: linear-gradient(135deg, #f97316, #dc2626);">
+              <span>🚧</span>
+            </div>
+            <div class="stat-card-body">
+              <h3>{{ secStats.dailyRateLimitedRequests || 0 }}</h3>
+              <p>今日被限流请求数</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="rate-grid" style="margin-top:20px;">
+          <div class="card">
+            <h3 style="font-size:1rem;margin-bottom:12px;">
+              异常 IP 请求统计（今日累计：{{ secStats.anomalousIpRequestsCount || 0 }} 次）
+            </h3>
+            <table v-if="secStats.anomalousIpStats?.length">
+              <thead>
+              <tr>
+                <th>来源 IP</th>
+                <th>异常次数</th>
+              </tr>
+              </thead>
+              <tbody>
+              <tr v-for="item in secStats.anomalousIpStats" :key="item.ip">
+                <td><code>{{ item.ip }}</code></td>
+                <td><strong style="color:#dc2626;">{{ item.count }}</strong></td>
+              </tr>
+              </tbody>
+            </table>
+            <p v-else style="color:#94a3b8;font-size:0.86rem;margin:0;">今日暂无异常 IP 请求记录</p>
+          </div>
+
+          <div class="card">
+            <h3 style="font-size:1rem;margin-bottom:12px;">今日邮箱发送频率概况（脱敏）</h3>
+            <table v-if="secStats.perEmailFrequency?.length">
+              <thead>
+              <tr>
+                <th>脱敏邮箱</th>
+                <th>发送次数</th>
+              </tr>
+              </thead>
+              <tbody>
+              <tr v-for="item in secStats.perEmailFrequency" :key="item.maskedEmail">
+                <td><code>{{ item.maskedEmail }}</code></td>
+                <td><strong>{{ item.count }}</strong></td>
+              </tr>
+              </tbody>
+            </table>
+            <p v-else style="color:#94a3b8;font-size:0.86rem;margin:0;">今日暂无邮件发送记录</p>
+          </div>
+        </div>
       </div>
     </main>
 
@@ -194,6 +317,7 @@ const router = useRouter()
 const auth = useAuthStore()
 const modalRef = ref(null)
 const stats = ref({})
+const secStats = ref({})
 const circumference = 2 * Math.PI * 52 // ~327
 
 const successRateOffset = computed(() => {
@@ -244,8 +368,12 @@ function showAlert(msg, type = 'success') {
 
 async function loadStats() {
   try {
-    const res = await api.get('/statistics')
+    const [res, secRes] = await Promise.all([
+      api.get('/statistics'),
+      api.get('/statistics/security').catch(() => ({data: {}}))
+    ])
     stats.value = res.data
+    secStats.value = secRes.data || {}
   } catch {
     showAlert('加载统计数据失败', 'error')
   }

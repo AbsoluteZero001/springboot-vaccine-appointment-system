@@ -14,10 +14,17 @@ public class CustomUserDetailsService implements UserDetailsService {
     @Autowired
     private SysUserRepository sysUserRepository;
 
+    @Autowired(required = false)
+    private AuthAccountLookupService accountLookupService;
+
     @Override
     @Transactional(readOnly = true)
-    public UserDetails loadUserByUsername(String username) throws UsernameNotFoundException {
-        return sysUserRepository.findByUsername(username)
-                .orElseThrow(() -> new UsernameNotFoundException("User not found with username: " + username));
+    public UserDetails loadUserByUsername(String account) throws UsernameNotFoundException {
+        if (accountLookupService != null) {
+            return accountLookupService.findUserByAccount(account).user()
+                    .orElseThrow(() -> new UsernameNotFoundException("User not found"));
+        }
+        return sysUserRepository.findByUsernameIgnoreCase(account)
+                .orElseThrow(() -> new UsernameNotFoundException("User not found"));
     }
 }

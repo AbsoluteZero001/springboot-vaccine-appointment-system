@@ -56,39 +56,65 @@ USE `vaccine_appointment_db`;
 -- ============================================================================
 CREATE TABLE `sys_user`
 (
-    `id`          BIGINT       NOT NULL AUTO_INCREMENT,
-    `username`    VARCHAR(50)  NOT NULL,
-    `password`    VARCHAR(100) NOT NULL,
-    `phone`       VARCHAR(20)  NOT NULL,
-    `email`       VARCHAR(100)          DEFAULT NULL COMMENT '注册邮箱（需验证码验证）',
-    `email_verified` INT       NOT NULL DEFAULT 0 COMMENT '0=邮箱未验证 1=已验证',
-    `role`        VARCHAR(20)  NOT NULL,
-    `status`      INT          NOT NULL DEFAULT 1 COMMENT '0=禁用 1=正常',
-    `nickname`    VARCHAR(50)  DEFAULT NULL COMMENT '用户昵称',
-    `real_name`   VARCHAR(50)  DEFAULT NULL COMMENT '真实姓名',
-    `id_card`     VARCHAR(18)  DEFAULT NULL COMMENT '身份证号',
-    `avatar_url`  VARCHAR(255) DEFAULT NULL COMMENT '头像URL',
-    `is_verified` INT NOT NULL DEFAULT 0 COMMENT '0=未实名 1=已实名',
-    `gender`      INT                   DEFAULT NULL COMMENT '0=未知 1=男 2=女',
-    `birthday`    DATE                  DEFAULT NULL,
-    `remark`      VARCHAR(500)          DEFAULT NULL,
-    `create_time` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `update_time` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `id`                        BIGINT       NOT NULL AUTO_INCREMENT,
+    `username`                  VARCHAR(50)  NOT NULL,
+    `password`                  VARCHAR(100) NOT NULL,
+    `phone`                     VARCHAR(20)           DEFAULT NULL COMMENT '手机号（选填，唯一）',
+    `phone_verified`            INT          NOT NULL DEFAULT 0 COMMENT '0=手机号未短信验证 1=已验证',
+    `email`                     VARCHAR(100)          DEFAULT NULL COMMENT '注册邮箱（需验证码验证，唯一）',
+    `email_verified`            INT          NOT NULL DEFAULT 0 COMMENT '0=邮箱未验证 1=已验证',
+    `role`                      VARCHAR(20)  NOT NULL,
+    `status`                    INT          NOT NULL DEFAULT 1 COMMENT '0=禁用 1=正常',
+    `account_status`            VARCHAR(32)  NOT NULL DEFAULT 'ACTIVE' COMMENT 'ACTIVE/PENDING_VERIFICATION/DISABLED',
+    `token_version`             INT          NOT NULL DEFAULT 0 COMMENT 'JWT版本号（改密/重置时自增）',
+    `last_login_at`             DATETIME              DEFAULT NULL,
+    `last_login_ip`             VARCHAR(64)           DEFAULT NULL,
+    `nickname`                  VARCHAR(50)           DEFAULT NULL COMMENT '用户昵称',
+    `real_name`                 VARCHAR(50)           DEFAULT NULL COMMENT '真实姓名',
+    `id_card`                   VARCHAR(18)           DEFAULT NULL COMMENT '身份证号',
+    `avatar_url`                VARCHAR(255)          DEFAULT NULL COMMENT '头像URL',
+    `is_verified`               INT          NOT NULL DEFAULT 0 COMMENT '0=未实名 1=已实名',
+    `gender`                    INT                   DEFAULT NULL COMMENT '0=未知 1=男 2=女',
+    `birthday`                  DATE                  DEFAULT NULL,
+    `remark`                    VARCHAR(500)          DEFAULT NULL,
+    `last_username_change_time` DATETIME              DEFAULT NULL,
+    `create_time`               DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `update_time`               DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_sys_user_username` (`username`),
     UNIQUE KEY `uk_sys_user_phone` (`phone`),
     UNIQUE KEY `uk_sys_user_email` (`email`),
     INDEX `idx_sys_user_role` (`role`),
-    INDEX `idx_sys_user_status` (`status`)
+    INDEX `idx_sys_user_status` (`status`),
+    INDEX `idx_sys_user_account_status` (`account_status`),
+    INDEX `idx_sys_user_create_time` (`create_time`)
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4
   COLLATE = utf8mb4_0900_ai_ci;
 
 -- 管理员初始数据 (有且仅有一个管理员)
 -- 用户名: admin    密码: admin123 (BCrypt 加密)
-INSERT INTO `sys_user` (`username`, `password`, `phone`, `role`, `status`, `create_time`, `update_time`)
+INSERT INTO `sys_user` (`username`, `password`, `phone`, `phone_verified`, `email_verified`, `role`, `status`, `account_status`, `token_version`, `create_time`, `update_time`)
 VALUES ('admin', '$2b$10$o1DD40tNdnPaRQ0hW8pbT.l5/Ao3/EtvOcHU9p0rrpp/fiD/ST3Uq',
-        '13800000000', 'ROLE_ADMIN', 1, NOW(), NOW());
+        NULL, 0, 0, 'ROLE_ADMIN', 1, 'ACTIVE', 0, NOW(), NOW());
+
+CREATE TABLE `security_audit_log`
+(
+    `id`            BIGINT       NOT NULL AUTO_INCREMENT,
+    `event_type`    VARCHAR(40)  NOT NULL,
+    `client_ip`     VARCHAR(64)           DEFAULT NULL,
+    `target_masked` VARCHAR(120)          DEFAULT NULL,
+    `user_id`       BIGINT                DEFAULT NULL,
+    `success`       BIT(1)       NOT NULL DEFAULT 0,
+    `detail`        VARCHAR(255)          DEFAULT NULL,
+    `create_time`   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    INDEX `idx_sal_type_time` (`event_type`, `create_time`),
+    INDEX `idx_sal_ip_time` (`client_ip`, `create_time`),
+    INDEX `idx_sal_create_time` (`create_time`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_0900_ai_ci;
 
 
 -- ============================================================================

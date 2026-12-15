@@ -1,5 +1,6 @@
 package com.springboot.vaccineappointmentsystem.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.persistence.*;
@@ -31,8 +32,11 @@ public class SysUser implements UserDetails {
     @Column(nullable = false, length = 100)
     private String password;
 
-    @Column(unique = true, nullable = false, length = 20)
+    @Column(unique = true, nullable = true, length = 20)
     private String phone;
+
+    @Column(nullable = false)
+    private Integer phoneVerified = 0; // 0=手机号未短信验证 1=已验证
 
     @Column(unique = true, length = 100)
     private String email;
@@ -45,6 +49,19 @@ public class SysUser implements UserDetails {
 
     @Column(nullable = false)
     private Integer status = 1; // 0: disabled, 1: active
+
+    @Column(nullable = false, length = 32)
+    private String accountStatus = "ACTIVE"; // ACTIVE, PENDING_VERIFICATION, DISABLED
+
+    @JsonIgnore
+    @Column(nullable = false)
+    private Integer tokenVersion = 0; // 密码重置/修改或管理员停用时自增以吊销旧JWT
+
+    @Column
+    private LocalDateTime lastLoginAt;
+
+    @Column(length = 64)
+    private String lastLoginIp;
 
     @Column(length = 50)
     private String nickname;
@@ -113,6 +130,15 @@ public class SysUser implements UserDetails {
 
     @Override
     public boolean isEnabled() {
-        return status == null || status == 1;
+        return (status == null || status == 1) && !"DISABLED".equalsIgnoreCase(accountStatus);
+    }
+
+    /** 判断是否需要邮箱验证但尚未完成验证（兼容历史无邮箱用户，禁止有邮箱未验证用户登录）。 */
+    @JsonIgnore
+    public boolean isEmailPendingVerification() {
+        if ("PENDING_VERIFICATION".equalsIgnoreCase(accountStatus)) {
+            return true;
+        }
+        return email != null && !email.isBlank() && (emailVerified == null || emailVerified != 1);
     }
 }
