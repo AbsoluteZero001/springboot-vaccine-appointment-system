@@ -53,6 +53,14 @@ class DotEnvMailEnvironmentPostProcessorTest {
         Files.writeString(dotEnv, """
                 # comment
                 DB_HOST=mysql
+                JWT_SECRET=do-not-load
+                MAIL_PROVIDER=tencent
+                TENCENT_SES_SECRET_ID=AKIDtest123
+                TENCENT_SES_SECRET_KEY="secret#key\\1" # inline comment
+                TENCENT_SES_REGION=ap-guangzhou
+                TENCENT_SES_FROM=verify@notify.evezero.cn
+                TENCENT_SES_FROM_NAME=疫苗预约
+                TENCENT_SES_TEMPLATE_ID=74833
                 MAIL_HOST="smtp.gmail.com"
                 MAIL_PORT=587
                 MAIL_USERNAME='sender@example.com'
@@ -63,11 +71,19 @@ class DotEnvMailEnvironmentPostProcessorTest {
         StandardEnvironment environment = new StandardEnvironment();
         processor.loadFromFile(environment, dotEnv);
 
+        assertEquals("tencent", environment.getProperty("MAIL_PROVIDER"));
+        assertEquals("AKIDtest123", environment.getProperty("TENCENT_SES_SECRET_ID"));
+        assertEquals("secret#key\\1", environment.getProperty("TENCENT_SES_SECRET_KEY"));
+        assertEquals("ap-guangzhou", environment.getProperty("TENCENT_SES_REGION"));
+        assertEquals("verify@notify.evezero.cn", environment.getProperty("TENCENT_SES_FROM"));
+        assertEquals("疫苗预约", environment.getProperty("TENCENT_SES_FROM_NAME"));
+        assertEquals("74833", environment.getProperty("TENCENT_SES_TEMPLATE_ID"));
         assertEquals("smtp.gmail.com", environment.getProperty("MAIL_HOST"));
         assertEquals("587", environment.getProperty("MAIL_PORT"));
         assertEquals("sender@example.com", environment.getProperty("MAIL_USERNAME"));
         assertEquals("ab cd\\ef#1", environment.getProperty("MAIL_PASSWORD"));
         assertEquals("疫苗预约系统", environment.getProperty("MAIL_FROM_NAME"));
         assertNull(environment.getProperty("DB_HOST"));
+        assertNull(environment.getProperty("JWT_SECRET"));
     }
 }

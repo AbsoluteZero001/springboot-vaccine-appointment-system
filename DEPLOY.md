@@ -50,21 +50,42 @@ export REDIS_PORT=6379
 export REDIS_PASSWORD='替换为强密码或留空'
 export JWT_SECRET='替换为至少 64 位随机字符串'
 export UPLOAD_DIR=/opt/vaccine-app/uploads
-# 邮件服务（腾讯云 SES 推荐，或设 MAIL_PROVIDER=smtp 使用备用 SMTP）
+# 邮件服务（腾讯云 SES 推荐，无需 MAIL_PASSWORD；或设 MAIL_PROVIDER=smtp 使用备用 SMTP）
 export MAIL_PROVIDER=tencent
-export MAIL_API_KEY='替换为腾讯云 SecretId:SecretKey'
-export MAIL_TENCENT_REGION=ap-guangzhou
-export MAIL_FROM='noreply@mail.your-domain.com'
-export MAIL_FROM_NAME='疫苗预约系统'
+export TENCENT_SES_SECRET_ID='替换为腾讯云 SecretId'
+export TENCENT_SES_SECRET_KEY='替换为腾讯云 SecretKey'
+export TENCENT_SES_REGION=ap-guangzhou
+export TENCENT_SES_FROM='verify@notify.evezero.cn'
+export TENCENT_SES_FROM_NAME='疫苗预约'
+export TENCENT_SES_TEMPLATE_ID=74833
 
 java -jar vaccine-appointment-system-1.0.0.jar
 ```
 
 应用默认监听 `8080` 端口，可通过 `APP_PORT` 修改。前端由 JAR 内置的 Spring Boot 静态资源服务提供。
 
+## 方式三：阿里云轻量应用服务器（Docker / systemd）
+
+1. 在阿里云轻量应用服务器控制台防火墙放行 `80` / `443` 端口（MySQL `3306`、Redis `6379` 仅限内网或 `127.0.0.1`），确保出网可访问 `ses.tencentcloudapi.com:443`。
+2. 若使用 Docker Compose 部署，复制 `.env.example` 为 `.env`，填入数据库密码、`JWT_SECRET`、`MAIL_PROVIDER=tencent`、`TENCENT_SES_SECRET_ID` 与 `TENCENT_SES_SECRET_KEY` 后执行 `docker compose up -d --build`。
+3. 若使用 GitHub Actions + `systemd` 部署单体 JAR，将上述 `TENCENT_SES_*` 与 `MAIL_PROVIDER=tencent` 写入服务端受保护的环境文件（例如 `/etc/vaccine-app/env`，权限 `600`），通过 `EnvironmentFile` 注入后重启服务，严禁将密钥写入仓库或前端代码。
+
+## 真实邮件发送测试步骤
+
+1. 确认 `.env` 或服务端环境变量已配置 `MAIL_PROVIDER=tencent`、真实的 `TENCENT_SES_SECRET_ID` 与 `TENCENT_SES_SECRET_KEY`，且 `TENCENT_SES_FROM=verify@notify.evezero.cn`、模板 `74833` 已在腾讯云 SES 审核通过。
+2. 启动后端服务后，调用验证码发送接口（也可直接在前端注册页点击「获取验证码」）：
+
+```bash
+curl -i -X POST http://127.0.0.1:8080/api/auth/email-code \
+  -H "Content-Type: application/json" \
+  -d '{"email":"your-test-mailbox@qq.com"}'
+```
+
+3. 验证返回 HTTP `200`（含 `maskedEmail`、`expireSeconds: 600`、`resendAfter: 60`），查看服务端日志确认记录了 `messageId` 与 `requestId`（且无 `SecretKey` 与验证码明文），并在收件箱查收来自「疫苗预约 <verify@notify.evezero.cn>」的 6 位验证码完成注册校验。
+
 ## 上线检查
 
-1. 修改所有默认密码和 `JWT_SECRET`，妥善保管 `MAIL_API_KEY` / SMTP 授权码，严禁将 `.env` 或真实密钥提交至仓库。
+1. 修改所有默认密码和 `JWT_SECRET`，妥善保管 `TENCENT_SES_SECRET_ID` / `TENCENT_SES_SECRET_KEY` / SMTP 授权码，严禁将 `.env` 或真实密钥提交至仓库或暴露给前端。
 2. 只开放实际需要的端口，不要将 MySQL 或 Redis 端口暴露到公网。
 3. 配置 HTTPS、域名和防火墙。
 4. 首次登录后立即修改默认管理员密码。

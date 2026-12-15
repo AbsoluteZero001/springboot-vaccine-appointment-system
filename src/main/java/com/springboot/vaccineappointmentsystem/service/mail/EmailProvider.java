@@ -6,8 +6,8 @@ package com.springboot.vaccineappointmentsystem.service.mail;
  * <p>业务层（{@link com.springboot.vaccineappointmentsystem.service.MailService}）仅依赖此接口，
  * 通过配置 {@code app.mail.provider}（环境变量 {@code MAIL_PROVIDER}）在具体实现间切换：
  * <ul>
- *   <li>{@code tencent}：腾讯云邮件推送 SES API（见 {@link TencentEmailProvider}）</li>
- *   <li>{@code smtp}：标准 SMTP 邮件服务，默认/备用方式（见 {@link SmtpEmailProvider}）</li>
+ *   <li>{@code tencent}：腾讯云邮件推送 SES API，默认方式（见 {@link TencentCloudEmailProvider}）</li>
+ *   <li>{@code smtp}：标准 SMTP 邮件服务，备用方式（见 {@link SmtpEmailProvider}）</li>
  * </ul>
  * 后续如需接入其他邮件推送服务商，只需新增实现 {@link EmailProvider} 的 Spring Bean 并配置对应 {@code MAIL_PROVIDER}。</p>
  */

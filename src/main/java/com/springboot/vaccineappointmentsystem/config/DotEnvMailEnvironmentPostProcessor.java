@@ -22,7 +22,7 @@ import java.util.Map;
  *
  * <p>实现约束（刻意保守）：</p>
  * <ul>
- *   <li>只提取 {@code MAIL_} 前缀的键，不会把 .env 里的数据库、JWT、Profile 等配置带进应用；</li>
+ *   <li>只提取 {@code MAIL_} 与 {@code TENCENT_SES_} 前缀的键，不会把 .env 里的数据库、JWT、Profile 等配置带进应用；</li>
  *   <li>兼容单双引号、行内注释与反斜杠字符，与 Docker Compose 解析行为保持一致；</li>
  *   <li>以最低优先级追加，真实环境变量与命令行参数始终覆盖它；</li>
  *   <li>文件不存在则静默跳过，生产镜像已通过 .dockerignore 排除 .env；</li>
@@ -33,10 +33,18 @@ public class DotEnvMailEnvironmentPostProcessor implements EnvironmentPostProces
 
     private static final String SOURCE_NAME = "localDotEnvMail";
     private static final String MAIL_PREFIX = "MAIL_";
+    private static final String TENCENT_SES_PREFIX = "TENCENT_SES_";
 
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
-        loadFromFile(environment, Paths.get(".env"));
+        Path envPath = Paths.get(".env");
+        if (!Files.isRegularFile(envPath)) {
+            Path parentEnv = Paths.get("..", ".env");
+            if (Files.isRegularFile(parentEnv)) {
+                envPath = parentEnv;
+            }
+        }
+        loadFromFile(environment, envPath);
     }
 
     void loadFromFile(ConfigurableEnvironment environment, Path envFile) {
@@ -81,7 +89,7 @@ public class DotEnvMailEnvironmentPostProcessor implements EnvironmentPostProces
                 continue;
             }
             String key = line.substring(0, eq).trim();
-            if (!key.startsWith(MAIL_PREFIX)) {
+            if (!key.startsWith(MAIL_PREFIX) && !key.startsWith(TENCENT_SES_PREFIX)) {
                 continue;
             }
             String rawValue = line.substring(eq + 1);

@@ -110,7 +110,7 @@ export const useAuthStore = defineStore('auth', () => {
         const errorCode = data.errorCode
         let message = data.error || data.message || '验证码发送失败，请稍后重试'
         // 兜底过滤：不向用户暴露内部环境变量或发件凭据相关文案
-        if (errorCode === 'NOT_CONFIGURED' || /MAIL_[A-Z_]+|\u6388\u6743\u7801/.test(message)) {
+        if (errorCode === 'NOT_CONFIGURED' || /MAIL_[A-Z_]+|TENCENT_SES_[A-Z_]+|\u6388\u6743\u7801/.test(message)) {
           message = '系统邮件服务暂不可用，请稍后再试或联系管理员'
         }
         return {

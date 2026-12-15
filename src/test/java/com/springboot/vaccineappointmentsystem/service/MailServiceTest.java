@@ -1,23 +1,26 @@
 package com.springboot.vaccineappointmentsystem.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.springboot.vaccineappointmentsystem.service.mail.EmailMessage;
 import com.springboot.vaccineappointmentsystem.service.mail.EmailProvider;
 import com.springboot.vaccineappointmentsystem.service.mail.MailDeliveryException;
 import com.springboot.vaccineappointmentsystem.service.mail.MailErrorType;
 import com.springboot.vaccineappointmentsystem.service.mail.SmtpEmailProvider;
-import com.springboot.vaccineappointmentsystem.service.mail.TencentEmailProvider;
+import com.springboot.vaccineappointmentsystem.service.mail.TencentCloudEmailProvider;
+import com.tencentcloudapi.ses.v20201002.SesClient;
+import com.tencentcloudapi.ses.v20201002.models.SendEmailRequest;
+import com.tencentcloudapi.ses.v20201002.models.SendEmailResponse;
 import jakarta.mail.Message;
 import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
+import java.lang.reflect.Constructor;
 import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.atomic.AtomicReference;
@@ -28,23 +31,27 @@ import static org.mockito.Mockito.*;
 
 class MailServiceTest {
 
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+
     @Test
-    @SuppressWarnings("unchecked")
-    void switchesBetweenRealTencentAndSmtpProvidersViaConfiguration() throws Exception {
-        // 1. 准备 TencentEmailProvider（Mock 底层 HttpClient）
-        HttpClient httpClient = mock(HttpClient.class);
-        HttpResponse<String> okResponse = mock(HttpResponse.class);
-        when(okResponse.statusCode()).thenReturn(200);
-        when(okResponse.body()).thenReturn("""
-                {"Response":{"MessageId":"tc-msg-1","RequestId":"tc-req-1"}}
-                """);
-        when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenReturn(okResponse);
+    void switchesBetweenTencentCloudSesAndSmtpProvidersViaConfiguration() throws Exception {
+        // 1. 准备 TencentCloudEmailProvider（Mock 官方 SesClient，且不配置 MAIL_PASSWORD）
+        SesClient sesClient = mock(SesClient.class);
+        SendEmailResponse okResponse = new SendEmailResponse();
+        okResponse.setMessageId("tc-msg-1");
+        okResponse.setRequestId("tc-req-1");
+        when(sesClient.SendEmail(any(SendEmailRequest.class))).thenReturn(okResponse);
 
-        TencentEmailProvider tencentProvider = new TencentEmailProvider(new ObjectMapper(), httpClient, null);
-        ReflectionTestUtils.setField(tencentProvider, "apiKey", "AKIDdemo:SecretDemo");
-        ReflectionTestUtils.setField(tencentProvider, "from", "noreply@mail.example.com");
+        TencentCloudEmailProvider tencentProvider = createTencentProviderWithMockSdk(sesClient);
+        ReflectionTestUtils.setField(tencentProvider, "secretId", "AKIDdemo");
+        ReflectionTestUtils.setField(tencentProvider, "secretKey", "SecretDemo");
+        ReflectionTestUtils.setField(tencentProvider, "region", "ap-guangzhou");
+        ReflectionTestUtils.setField(tencentProvider, "endpoint", "ses.tencentcloudapi.com");
+        ReflectionTestUtils.setField(tencentProvider, "from", "verify@notify.evezero.cn");
+        ReflectionTestUtils.setField(tencentProvider, "fromName", "疫苗预约");
+        ReflectionTestUtils.setField(tencentProvider, "templateId", 74833L);
 
-        // 2. 准备 SmtpEmailProvider（Mock 底层 JavaMailSender）
+        // 2. 准备 SmtpEmailProvider（Mock 底层 JavaMailSender；当启用 tencent 时，即便 SMTP 未配置密码也不受影响）
         JavaMailSender mailSender = mock(JavaMailSender.class);
         MimeMessage mimeMessage = new MimeMessage(Session.getInstance(new Properties()));
         when(mailSender.createMimeMessage()).thenReturn(mimeMessage);
@@ -52,20 +59,34 @@ class MailServiceTest {
         SmtpEmailProvider smtpProvider = new SmtpEmailProvider(singleProvider(mailSender));
         ReflectionTestUtils.setField(smtpProvider, "smtpHost", "smtp.exmail.qq.com");
         ReflectionTestUtils.setField(smtpProvider, "smtpUsername", "sender@example.com");
-        ReflectionTestUtils.setField(smtpProvider, "smtpPassword", "smtp-auth-code");
+        ReflectionTestUtils.setField(smtpProvider, "smtpPassword", "");
 
         MailService mailService = new MailService(List.of(smtpProvider, tencentProvider));
+        assertEquals("tencent", mailService.getActiveProviderType());
         ReflectionTestUtils.setField(mailService, "enabled", true);
         ReflectionTestUtils.setField(mailService, "defaultExpireSeconds", 600);
 
-        // 切换至腾讯云推送
+        // 切换至腾讯云 SES（不依赖 MAIL_PASSWORD）
         ReflectionTestUtils.setField(mailService, "providerType", "tencent");
         assertTrue(mailService.isConfigured());
         mailService.sendVerificationCode("User@QQ.com", "654321");
-        verify(httpClient, times(1)).send(any(HttpRequest.class), any());
+
+        ArgumentCaptor<SendEmailRequest> reqCaptor = ArgumentCaptor.forClass(SendEmailRequest.class);
+        verify(sesClient, times(1)).SendEmail(reqCaptor.capture());
         verify(mailSender, never()).send(any(MimeMessage.class));
 
-        // 切换至备用 SMTP
+        SendEmailRequest sent = reqCaptor.getValue();
+        assertEquals("疫苗预约 <verify@notify.evezero.cn>", sent.getFromEmailAddress());
+        assertArrayEquals(new String[]{"user@qq.com"}, sent.getDestination());
+        assertEquals("疫苗预约系统注册验证码", sent.getSubject());
+        assertEquals(1L, sent.getTriggerType());
+        assertNull(sent.getSimple());
+        assertEquals(74833L, sent.getTemplate().getTemplateID());
+        JsonNode tplJson = OBJECT_MAPPER.readTree(sent.getTemplate().getTemplateData());
+        assertEquals("654321", tplJson.path("code").asText());
+
+        // 切换至备用 SMTP（配置 SMTP 密码后可用）
+        ReflectionTestUtils.setField(smtpProvider, "smtpPassword", "smtp-auth-code");
         ReflectionTestUtils.setField(mailService, "providerType", "smtp");
         assertTrue(mailService.isConfigured());
         mailService.sendVerificationCode("user@gmail.com", "112233", 300);
@@ -89,6 +110,20 @@ class MailServiceTest {
         MailDeliveryException disabledEx = assertThrows(MailDeliveryException.class,
                 () -> mailService.sendVerificationCode("user@163.com", "123456"));
         assertEquals(MailErrorType.NOT_CONFIGURED, disabledEx.getErrorType());
+    }
+
+    private static TencentCloudEmailProvider createTencentProviderWithMockSdk(SesClient sesClient) throws Exception {
+        Class<?> factoryType = Class.forName(
+                "com.springboot.vaccineappointmentsystem.service.mail.TencentCloudEmailProvider$SesClientFactory");
+        Object factoryProxy = java.lang.reflect.Proxy.newProxyInstance(
+                TencentCloudEmailProvider.class.getClassLoader(),
+                new Class<?>[]{factoryType},
+                (proxy, method, args) -> sesClient
+        );
+        Constructor<TencentCloudEmailProvider> ctor = TencentCloudEmailProvider.class
+                .getDeclaredConstructor(ObjectMapper.class, factoryType);
+        ctor.setAccessible(true);
+        return ctor.newInstance(OBJECT_MAPPER, factoryProxy);
     }
 
     private static EmailProvider fakeProvider(String type, boolean configured, AtomicReference<EmailMessage> sink) {

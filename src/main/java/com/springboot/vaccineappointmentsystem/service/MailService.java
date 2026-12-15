@@ -19,7 +19,7 @@ import java.util.Map;
  * 邮件发送业务服务（注册邮箱验证码）。
  *
  * <p>业务层仅依赖统一的 {@link EmailProvider} 接口，不直接耦合特定邮件服务商；
- * 通过 {@code app.mail.provider}（默认 {@code smtp}）即可切换底层投递实现，
+ * 通过 {@code app.mail.provider}（默认 {@code tencent}）即可切换底层投递实现，
  * 所有邮件均由系统统一发件身份向动态收件邮箱投递。</p>
  */
 @Service
@@ -33,8 +33,8 @@ public class MailService {
     @Value("${app.mail.enabled:true}")
     private boolean enabled = true;
 
-    @Value("${app.mail.provider:smtp}")
-    private String providerType = "smtp";
+    @Value("${app.mail.provider:tencent}")
+    private String providerType = "tencent";
 
     @Value("${app.mail.code-expire-seconds:600}")
     private int defaultExpireSeconds = 600;
@@ -110,10 +110,10 @@ public class MailService {
 
         EmailMessage message = new EmailMessage(
                 recipient,
-                "【疫苗预约系统】注册邮箱验证码",
+                "疫苗预约系统注册验证码",
                 buildPlainText(cleanCode, expireMinutes),
                 buildHtml(cleanCode, expireMinutes),
-                Map.of("code", cleanCode, "expireMinutes", String.valueOf(expireMinutes))
+                Map.of("code", cleanCode)
         );
         provider.send(message);
     }

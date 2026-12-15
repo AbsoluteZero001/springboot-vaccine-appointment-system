@@ -10,7 +10,11 @@ import com.springboot.vaccineappointmentsystem.service.LoginAttemptService;
 import com.springboot.vaccineappointmentsystem.service.MailService;
 import com.springboot.vaccineappointmentsystem.service.mail.MailDeliveryException;
 import com.springboot.vaccineappointmentsystem.service.mail.MailErrorType;
-import com.springboot.vaccineappointmentsystem.service.mail.TencentEmailProvider;
+import com.springboot.vaccineappointmentsystem.service.mail.TencentCloudEmailProvider;
+import com.tencentcloudapi.common.exception.TencentCloudSDKException;
+import com.tencentcloudapi.ses.v20201002.SesClient;
+import com.tencentcloudapi.ses.v20201002.models.SendEmailRequest;
+import com.tencentcloudapi.ses.v20201002.models.SendEmailResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
@@ -20,9 +24,8 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
+import java.lang.reflect.Constructor;
+import java.net.SocketTimeoutException;
 import java.util.List;
 
 import static org.hamcrest.Matchers.containsString;
@@ -192,26 +195,25 @@ class AuthAndRegisterControllerTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
-    void rollsBackCodeAndQuotaWhenTencentProviderFailsThenAllowsImmediateRetry() throws Exception {
-        HttpClient httpClient = mock(HttpClient.class);
-        HttpResponse<String> failedResp = mock(HttpResponse.class);
-        when(failedResp.statusCode()).thenReturn(200);
-        when(failedResp.body()).thenReturn("""
-                {"Response":{"Error":{"Code":"FailedOperation.TemporaryBlocked","Message":"Temporarily blocked"},"RequestId":"req-fail"}}
-                """);
-        HttpResponse<String> okResp = mock(HttpResponse.class);
-        when(okResp.statusCode()).thenReturn(200);
-        when(okResp.body()).thenReturn("""
-                {"Response":{"MessageId":"msg-retry-ok","RequestId":"req-ok"}}
-                """);
-        when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
-                .thenReturn(failedResp)
+    void rollsBackCodeAndQuotaWhenTencentCloudSdkFailsThenAllowsImmediateRetry() throws Exception {
+        SesClient sesClient = mock(SesClient.class);
+        SendEmailResponse okResp = new SendEmailResponse();
+        okResp.setMessageId("msg-retry-ok");
+        okResp.setRequestId("req-retry-ok");
+
+        when(sesClient.SendEmail(any(SendEmailRequest.class)))
+                .thenThrow(new TencentCloudSDKException("Rate limit", "req-rate", "RequestLimitExceeded"))
+                .thenThrow(new TencentCloudSDKException("", new SocketTimeoutException("Read timed out")))
                 .thenReturn(okResp);
 
-        TencentEmailProvider tencentProvider = new TencentEmailProvider(new ObjectMapper(), httpClient, null);
-        ReflectionTestUtils.setField(tencentProvider, "apiKey", "AKIDdemo:SecretDemo");
-        ReflectionTestUtils.setField(tencentProvider, "from", "noreply@mail.example.com");
+        TencentCloudEmailProvider tencentProvider = createTencentProviderWithMockSdk(sesClient);
+        ReflectionTestUtils.setField(tencentProvider, "secretId", "AKIDdemo");
+        ReflectionTestUtils.setField(tencentProvider, "secretKey", "SecretDemo");
+        ReflectionTestUtils.setField(tencentProvider, "region", "ap-guangzhou");
+        ReflectionTestUtils.setField(tencentProvider, "endpoint", "ses.tencentcloudapi.com");
+        ReflectionTestUtils.setField(tencentProvider, "from", "verify@notify.evezero.cn");
+        ReflectionTestUtils.setField(tencentProvider, "fromName", "疫苗预约");
+        ReflectionTestUtils.setField(tencentProvider, "templateId", 74833L);
 
         MailService realMailService = new MailService(List.of(tencentProvider));
         ReflectionTestUtils.setField(realMailService, "enabled", true);
@@ -228,7 +230,7 @@ class AuthAndRegisterControllerTest {
 
         MockMvc mvcWithRealMail = MockMvcBuilders.standaloneSetup(controller).build();
 
-        // 首次发送失败 -> 返回 503，且回滚验证码与 60 秒冷却配额
+        // 1. 腾讯云限流失败 -> 返回 503，绝不误报成功，且回滚验证码与配额
         mvcWithRealMail.perform(post("/api/auth/email-code")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"retry-user@gmail.com\"}"))
@@ -236,12 +238,34 @@ class AuthAndRegisterControllerTest {
                 .andExpect(jsonPath("$.errorCode").value("SEND_FAILED"))
                 .andExpect(content().string(not(containsString("SecretDemo"))));
 
-        // 因已回滚，用户可立即重试并成功发信（不会触发 429 冷却）
+        // 2. 腾讯云网络超时 -> 再次返回 503 并回滚，不触发 429 冷却
+        mvcWithRealMail.perform(post("/api/auth/email-code")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"retry-user@gmail.com\"}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.errorCode").value("SEND_FAILED"))
+                .andExpect(content().string(not(containsString("SecretDemo"))));
+
+        // 3. 回滚后用户可立即重试并成功发信（不会触发 429 冷却）
         mvcWithRealMail.perform(post("/api/auth/email-code")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"retry-user@gmail.com\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.message").value("验证码已发送"));
+    }
+
+    private static TencentCloudEmailProvider createTencentProviderWithMockSdk(SesClient sesClient) throws Exception {
+        Class<?> factoryType = Class.forName(
+                "com.springboot.vaccineappointmentsystem.service.mail.TencentCloudEmailProvider$SesClientFactory");
+        Object factoryProxy = java.lang.reflect.Proxy.newProxyInstance(
+                TencentCloudEmailProvider.class.getClassLoader(),
+                new Class<?>[]{factoryType},
+                (proxy, method, args) -> sesClient
+        );
+        Constructor<TencentCloudEmailProvider> ctor = TencentCloudEmailProvider.class
+                .getDeclaredConstructor(ObjectMapper.class, factoryType);
+        ctor.setAccessible(true);
+        return ctor.newInstance(new ObjectMapper(), factoryProxy);
     }
 }

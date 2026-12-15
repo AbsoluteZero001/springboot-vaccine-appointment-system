@@ -199,19 +199,22 @@ JWT_SECRET=change-me-to-a-random-64-character-string-in-production
 APP_PORT=8080
 FRONTEND_PORT=80
 
-# 邮件（统一系统发件服务，支持腾讯云邮件推送 SES 与备用 SMTP，无需预配置用户收件邮箱）
+# 邮件（统一系统发件服务，支持腾讯云 SES 官方 SDK 与备用 SMTP，无需预配置用户收件邮箱）
 MAIL_PROVIDER=tencent
-MAIL_API_KEY=your-secret-id:your-secret-key   # 腾讯云 API 密钥（或单独配置 MAIL_TENCENT_SECRET_ID + MAIL_API_KEY）
-MAIL_TENCENT_REGION=ap-guangzhou
-MAIL_TENCENT_TEMPLATE_ID=0                    # 选填：已审核模板 ID（变量 code、expireMinutes）
-MAIL_FROM=noreply@mail.your-domain.com        # 经过域名验证的发件地址
-MAIL_FROM_NAME=疫苗预约系统
+TENCENT_SES_SECRET_ID=your-tencent-secret-id
+TENCENT_SES_SECRET_KEY=your-tencent-secret-key
+TENCENT_SES_REGION=ap-guangzhou
+TENCENT_SES_FROM=verify@notify.evezero.cn
+TENCENT_SES_FROM_NAME=疫苗预约
+TENCENT_SES_TEMPLATE_ID=74833
 
 # 若切换为备用 SMTP（MAIL_PROVIDER=smtp），配置以下发件认证参数：
 MAIL_HOST=smtp.exmail.qq.com
 MAIL_PORT=465
 MAIL_USERNAME=noreply@example.com
 MAIL_PASSWORD=            # 发件邮箱客户端授权码/应用专用密码，不是登录密码
+MAIL_FROM=noreply@example.com
+MAIL_FROM_NAME=疫苗预约系统
 MAIL_SSL_ENABLED=true
 MAIL_STARTTLS_ENABLED=false
 ```
@@ -219,12 +222,12 @@ MAIL_STARTTLS_ENABLED=false
 ### 注册邮箱验证（可切换发件架构 · 全邮箱收信）
 
 注册流程强制通过邮箱验证码校验。系统统一使用 `EmailProvider` 抽象层，通过 `MAIL_PROVIDER` 切换发件方式：
-- **`tencent`（推荐，腾讯云邮件推送 SES API 3.0）**：基于 `TC3-HMAC-SHA256` 签名直连 `ses.tencentcloudapi.com`，只需服务端配置经过验证的发件域名/地址与 API 密钥（支持 `MAIL_API_KEY=SecretId:SecretKey` 或 `MAIL_TENCENT_SECRET_ID` + `MAIL_API_KEY`），不向前端暴露任何密钥。
+- **`tencent`（推荐，腾讯云邮件推送 SES 官方 Java SDK `tencentcloud-sdk-java-ses` / `2020-10-02`）**：调用 `SendEmail` 接口并绑定已审核模板（`TemplateID = 74833`，模板变量 `code`，`TriggerType = 1`），通过 `TENCENT_SES_SECRET_ID` 与 `TENCENT_SES_SECRET_KEY` 在服务端完成鉴权，不依赖 `MAIL_PASSWORD`，不向前端暴露任何密钥，日志不输出密钥或验证码明文。
 - **`smtp`（备用方案，`SmtpEmailProvider`）**：标准 SMTP 发件，`MAIL_USERNAME` 与 `MAIL_PASSWORD` 仅用于系统发件身份认证。
 
-无论使用哪种发件服务商，注册用户的邮箱（支持 QQ、163、126、Outlook、Hotmail、Gmail、iCloud 及常见企业邮箱）均作为**动态收件人**投递，无需写入 `.env` 也无需用户提供邮箱授权码或 API Key。
+无论使用哪种发件服务商，注册用户的邮箱（支持 QQ、163、126、Outlook、Hotmail、Gmail、iCloud 及常见企业邮箱）均作为**动态收件人**单次投递（不使用群发模式），无需写入 `.env` 也无需用户提供邮箱授权码或 API Key。
 
-1. **腾讯云 SES 启用步骤**：在腾讯云 SES 控制台完成发信域名验证并创建 API 密钥（需 `ses:SendEmail` 权限）；若账号需模板发信，创建含 `{{code}}`、`{{expireMinutes}}` 变量的模板并填写 `MAIL_TENCENT_TEMPLATE_ID`。
+1. **腾讯云 SES 启用步骤**：在腾讯云 SES 控制台完成发信域名（`notify.evezero.cn`）与发信地址（`verify@notify.evezero.cn`）验证、确认邮件模板（`74833`，含 `{{code}}` 变量）审核通过，并创建具备 `ses:SendEmail` 权限的 API 密钥，将其填入 `.env` 或服务端环境变量（切勿提交至 Git）。
 2. **SMTP 备用启用步骤**：在系统发件邮箱后台开启 SMTP 服务并生成客户端授权码，设 `MAIL_PROVIDER=smtp` 并填写 `MAIL_USERNAME`、`MAIL_PASSWORD`、`MAIL_FROM`。
 3. 重启服务后，注册页填写任意合法邮箱点击「获取验证码」，验证码将由当前启用的发件服务发送至该邮箱，10 分钟内有效。
 
@@ -256,7 +259,7 @@ MAIL_STARTTLS_ENABLED=false
 | Method | Path                  | 说明                                               |
 | ------ | --------------------- | -------------------------------------------------- |
 | POST   | `/api/auth/login`     | 统一登录，返回完整用户资料（含头像、实名、手机等） |
-| POST   | `/api/auth/email-code` | 发送注册邮箱验证码（限流 + 真实 SMTP 投递）       |
+| POST   | `/api/auth/email-code` | 发送注册邮箱验证码（限流 + 腾讯云 SES / 备用 SMTP 真实投递） |
 | GET    | `/api/auth/verify`    | 验证 Token 并同步完整用户资料                      |
 | POST   | `/api/users/register` | 用户注册（需携带 email + emailCode）               |
 

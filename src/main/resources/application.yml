@@ -86,21 +86,23 @@ app:
   # 注册邮箱验证码策略与发件提供商切换
   mail:
     enabled: ${MAIL_ENABLED:true}
-    provider: ${MAIL_PROVIDER:smtp}                              # 发件提供商：tencent（腾讯云 SES）/ smtp（默认备用）
-    api-key: ${MAIL_API_KEY:}                                    # 邮件服务 API 密钥（腾讯云支持 SecretId:SecretKey 或搭配 MAIL_TENCENT_SECRET_ID）
-    from: ${MAIL_FROM:${MAIL_USERNAME:}}                         # 经过验证的发件人地址
+    provider: ${MAIL_PROVIDER:tencent}                           # 发件提供商：tencent（腾讯云 SES，默认）/ smtp（备用方案）
+    from: ${MAIL_FROM:${MAIL_USERNAME:}}                         # 备用 SMTP 经过验证的发件人地址
     from-name: ${MAIL_FROM_NAME:疫苗预约系统}
     code-expire-seconds: ${MAIL_CODE_EXPIRE_SECONDS:600}         # 验证码有效期（秒）
     resend-interval-seconds: ${MAIL_RESEND_SECONDS:60}           # 同邮箱重发冷却（秒）
     max-sends-per-hour: ${MAIL_MAX_SENDS_PER_HOUR:5}             # 单邮箱每小时上限
     max-sends-per-ip-per-hour: ${MAIL_MAX_SENDS_PER_IP:20}       # 单 IP 每小时上限
     tencent:
-      secret-id: ${MAIL_TENCENT_SECRET_ID:}                      # 腾讯云 SecretId（可选，也可拼入 MAIL_API_KEY）
-      secret-key: ${MAIL_TENCENT_SECRET_KEY:}                    # 腾讯云 SecretKey（可选，默认回退 MAIL_API_KEY）
-      endpoint: ${MAIL_TENCENT_ENDPOINT:ses.tencentcloudapi.com} # 腾讯云 SES 接入域名
-      region: ${MAIL_TENCENT_REGION:ap-guangzhou}                # 腾讯云 SES 地域（ap-guangzhou / ap-hongkong / ap-singapore）
-      template-id: ${MAIL_TENCENT_TEMPLATE_ID:0}                 # 可选：腾讯云已审核模板 ID（>0 使用模板推送，否则使用 Simple 推送）
-      timeout-ms: ${MAIL_TENCENT_TIMEOUT_MS:10000}               # 腾讯云 API 请求超时（毫秒）
+      secret-id: ${TENCENT_SES_SECRET_ID:}                       # 腾讯云 SES SecretId（仅后端使用）
+      secret-key: ${TENCENT_SES_SECRET_KEY:}                     # 腾讯云 SES SecretKey（仅后端使用）
+      region: ${TENCENT_SES_REGION:ap-guangzhou}                 # 腾讯云 SES 地域（默认 ap-guangzhou）
+      endpoint: ${TENCENT_SES_ENDPOINT:ses.tencentcloudapi.com}  # 腾讯云 SES 接入域名
+      from: ${TENCENT_SES_FROM:verify@notify.evezero.cn}         # 腾讯云 SES 已验证发件地址
+      from-name: ${TENCENT_SES_FROM_NAME:疫苗预约}               # 腾讯云 SES 发件人名称
+      template-id: ${TENCENT_SES_TEMPLATE_ID:74833}              # 腾讯云 SES 已审核通过模板 ID（变量 code）
+      subject: ${TENCENT_SES_SUBJECT:疫苗预约系统注册验证码}
+      timeout-seconds: ${TENCENT_SES_TIMEOUT_SECONDS:10}         # 腾讯云 SDK 请求超时（秒）
 
 # ---- Swagger / OpenAPI ----
 springdoc:
