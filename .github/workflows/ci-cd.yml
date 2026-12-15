@@ -201,7 +201,7 @@ jobs:
       REDIS_PORT: "6379"
       REDIS_PASSWORD: ""
       JWT_SECRET: ci-only-test-jwt-secret-0123456789-abcdefghijklmnopqrstuvwxyz-ABCDEF
-      UPLOAD_DIR: ${{ runner.temp }}/vaccine-uploads
+      UPLOAD_DIR: /tmp/vaccine-appointment-system/uploads
       TEST_REQUIRE_REDIS: "true"
 
     steps:
