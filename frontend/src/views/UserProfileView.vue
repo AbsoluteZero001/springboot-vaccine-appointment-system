@@ -2,179 +2,226 @@
   <div>
     <SiteHeader active-nav="/profile" />
 
-    <div class="container">
-      <ModalMessage ref="modalRef"/>
+    <main class="homepage-main">
+      <div class="container">
+        <ModalMessage ref="modalRef" />
 
-      <div class="dashboard-banner-enhanced" style="margin-bottom: 28px;">
-        <div class="banner-bg-decoration">
-          <div class="banner-circle c1"></div>
-          <div class="banner-circle c2"></div>
-        </div>
-        <div class="banner-content">
-          <div class="banner-text">
-            <h2>📋 我的预约</h2>
-            <p class="banner-subtitle">管理您的疫苗接种预约和接种记录</p>
-          </div>
-          <div class="banner-stats">
-            <div class="banner-stat-card">
-              <div class="banner-stat-info">
-                <h3 class="ticker-value">{{ pendingCount }}</h3>
-                <p>待处理</p>
-              </div>
+        <!-- Compact Light Banner -->
+        <div class="dashboard-banner-enhanced">
+          <div class="banner-content">
+            <div class="banner-text">
+              <h2>我的预约与接种档案</h2>
+              <p class="banner-subtitle">管理本人与家庭成员预约订单、在线支付、改期与下载官方电子凭证</p>
             </div>
-            <div class="banner-stat-card">
-              <div class="banner-stat-info">
-                <h3 class="ticker-value">{{ completedCount }}</h3>
-                <p>已完成</p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Appointments -->
-      <div class="card">
-        <h2>预约记录</h2>
-        <div class="records-table-wrapper">
-        <table>
-          <thead>
-            <tr>
-              <th>编号</th>
-              <th>疫苗名称</th>
-              <th>品牌/规格</th>
-              <th>价格</th>
-              <th>预约时间</th>
-              <th style="min-width:120px;">支付</th>
-              <th style="min-width:110px;">状态</th>
-              <th style="min-width:170px;">操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="appt in appointments" :key="appt.id">
-              <td>{{ appt.id }}</td>
-              <td>{{ appt.vaccine?.name || '—' }}</td>
-              <td style="font-size:0.85rem; color: var(--gray-color);">{{ specText(appt.vaccine) }}</td>
-              <td style="font-weight:600; color:#dc2626;">
-                {{ appt.vaccine?.price != null ? '¥' + Number(appt.vaccine.price).toFixed(0) : '免费' }}
-              </td>
-              <td>{{ formatDate(appt.appointmentTime) }}</td>
-              <td style="text-align:center;">
-                <span v-if="appt.paymentStatus === 1"
-                      style="display:inline-block;padding:5px 16px;border-radius:50px;font-size:0.82rem;font-weight:600;background:#f0fdf4;color:#16a34a;">已支付</span>
-                <button v-else-if="appt.status === 0" class="btn btn-small btn-pay" @click="payAppointment(appt)"
-                        style="padding:5px 16px;">
-                  去支付
-                </button>
-                <span v-else style="color:#94a3b8;font-size:0.82rem;">—</span>
-              </td>
-              <td style="text-align:center;">
-                <span :style="statusStyle(appt.status)">{{ statusLabel(appt.status) }}</span>
-              </td>
-              <td>
-                <div class="action-btns">
-                  <button v-if="appt.status === 0" class="btn btn-small" @click="openReschedule(appt)"
-                          style="background:linear-gradient(135deg, #f59e0b, #f8961e);">
-                    改期
-                  </button>
-                  <button v-if="appt.status === 0" class="btn btn-danger btn-small" @click="cancelAppointment(appt.id)">
-                    取消
-                  </button>
-                  <span v-else-if="appt.remark" style="font-size:0.78rem;color:#64748b;">{{ appt.remark }}</span>
+            <div class="banner-stats">
+              <div class="banner-stat-card">
+                <div class="banner-stat-info">
+                  <h3 style="color:var(--warning-color);">{{ unpaidCount }}</h3>
+                  <p>待支付</p>
                 </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-        </div>
-      </div>
-
-      <!-- Vaccination Records -->
-      <div class="card">
-        <h2>💉 接种记录</h2>
-        <div class="records-table-wrapper">
-        <table>
-          <thead>
-            <tr>
-              <th>编号</th>
-              <th>疫苗名称</th>
-              <th>品牌/规格</th>
-              <th>接种时间</th>
-              <th>状态</th>
-              <th>备注</th>
-              <th style="min-width:80px;">凭证</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="rec in records" :key="rec.id">
-              <td>{{ rec.id }}</td>
-              <td>{{ rec.vaccine?.name || '—' }}</td>
-              <td style="font-size:0.85rem; color: var(--gray-color);">{{ specText(rec.vaccine) }}</td>
-              <td>{{ formatDate(rec.vaccinationTime) }}</td>
-              <td>
-                <span :style="rec.status === 0 ? 'padding:3px 12px;border-radius:50px;font-size:0.8rem;font-weight:600;background:#fff7ed;color:#c2410c;' : 'padding:3px 12px;border-radius:50px;font-size:0.8rem;font-weight:600;background:#f0fdf4;color:#16a34a;'">
-                  {{ rec.status === 0 ? '已安排' : '已接种' }}
-                </span>
-              </td>
-              <td>{{ rec.notes || '—' }}</td>
-              <td>
-                <router-link v-if="rec.status === 1" :to="`/records/${rec.id}/certificate`" class="btn btn-small"
-                             style="background:linear-gradient(135deg,#16a34a,#22c55e);text-decoration:none;display:inline-block;">
-                  查看凭证
-                </router-link>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-        </div>
-      </div>
-
-      <!-- Family Members Section -->
-      <div class="card">
-        <div class="family-section-header">
-          <h2>👨‍👩‍👧‍👦 家庭成员</h2>
-          <button class="btn btn-small" @click="openFamilyAdd">+ 添加成员</button>
-        </div>
-        <div v-if="familyLoading" style="text-align:center;padding:20px;">
-          <div class="loading"></div>
-        </div>
-        <div v-else-if="familyMembers.length === 0" class="family-empty">
-          <p>暂无家庭成员，添加后可为其预约接种</p>
-        </div>
-        <div v-else class="family-grid">
-          <div v-for="m in familyMembers" :key="m.id" class="family-card">
-            <div class="family-card-body">
-              <div class="family-avatar">👤</div>
-              <div class="family-details">
-                <strong>{{ m.name }}</strong>
-                <span v-if="m.relationship" class="family-rel">{{ m.relationship }}</span>
-                <span v-if="m.realName">实名：{{ m.realName }}</span>
-                <span v-if="m.idCard">身份证：{{ maskIdCard(m.idCard) }}</span>
-                <span v-if="m.phone">📞 {{ maskPhone(m.phone) }}</span>
-                <span v-if="m.remark" class="family-remark">{{ m.remark }}</span>
+              </div>
+              <div class="banner-stat-card">
+                <div class="banner-stat-info">
+                  <h3 style="color:var(--info-color);">{{ pendingCount }}</h3>
+                  <p>待接种</p>
+                </div>
+              </div>
+              <div class="banner-stat-card">
+                <div class="banner-stat-info">
+                  <h3 style="color:var(--success-color);">{{ completedCount }}</h3>
+                  <p>已完成</p>
+                </div>
               </div>
             </div>
-            <div class="family-card-actions">
-              <button class="btn btn-small btn-edit" @click="openFamilyEdit(m)">编辑</button>
-              <button class="btn btn-small btn-delete" @click="deleteFamilyMember(m.id)">删除</button>
+          </div>
+        </div>
+
+        <!-- Tabbed Clean Appointments & Records Card -->
+        <div class="card">
+          <div class="profile-toolbar">
+            <div class="profile-tabs">
+              <button
+                type="button"
+                :class="['tab-pill', { active: activeTab === 'appointments' }]"
+                @click="activeTab = 'appointments'"
+              >
+                预约订单 ({{ appointments.length }})
+              </button>
+              <button
+                type="button"
+                :class="['tab-pill', { active: activeTab === 'records' }]"
+                @click="activeTab = 'records'"
+              >
+                已完成接种记录 ({{ records.length }})
+              </button>
+              <button
+                type="button"
+                :class="['tab-pill', { active: activeTab === 'family' }]"
+                @click="activeTab = 'family'"
+              >
+                家庭成员 ({{ familyMembers.length }})
+              </button>
+            </div>
+
+            <div v-if="activeTab !== 'family'" class="search-mini">
+              <Search :size="14" class="search-mini-icon" />
+              <input v-model="filterQuery" type="text" placeholder="按疫苗名称筛选..." />
+            </div>
+            <button v-else type="button" class="btn btn-small" @click="openFamilyAdd">
+              <Plus :size="14" /> 添加成员
+            </button>
+          </div>
+
+          <!-- Appointments Table -->
+          <div v-if="activeTab === 'appointments'" class="records-table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th>编号</th>
+                  <th>接种对象</th>
+                  <th>疫苗名称与规格</th>
+                  <th>费用</th>
+                  <th>预约时间</th>
+                  <th>支付</th>
+                  <th>状态</th>
+                  <th style="min-width:150px;">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-if="!filteredAppointments.length">
+                  <td colspan="8" style="text-align:center; padding:36px; color:var(--gray-light);">
+                    暂无预约记录
+                  </td>
+                </tr>
+                <tr v-for="appt in filteredAppointments" :key="appt.id">
+                  <td class="col-nowrap">#{{ appt.id }}</td>
+                  <td class="col-nowrap">
+                    {{ appt.familyMember ? `${appt.familyMember.name} (家属)` : '本人' }}
+                  </td>
+                  <td>
+                    <strong>{{ appt.vaccine?.name || '—' }}</strong>
+                    <div class="table-spec">{{ specText(appt.vaccine) }}</div>
+                  </td>
+                  <td class="col-nowrap" style="font-weight:700;">
+                    {{ appt.vaccine?.price != null && Number(appt.vaccine.price) > 0 ? `¥${Number(appt.vaccine.price).toFixed(0)}` : '免费' }}
+                  </td>
+                  <td class="col-nowrap">{{ formatDate(appt.appointmentTime) }}</td>
+                  <td class="col-nowrap">
+                    <span v-if="appt.paymentStatus === 1" class="status-badge status-confirmed">已支付</span>
+                    <button v-else-if="appt.status === 0" class="btn btn-small" @click="payAppointment(appt)">
+                      去支付
+                    </button>
+                    <span v-else style="color:var(--gray-light);">—</span>
+                  </td>
+                  <td class="col-nowrap">
+                    <span :class="['status-badge', statusBadgeClass(appt.status)]">{{ statusLabel(appt.status) }}</span>
+                  </td>
+                  <td class="col-nowrap">
+                    <div class="action-btns">
+                      <button v-if="appt.status === 0" class="btn btn-outline btn-small" @click="openReschedule(appt)">
+                        改期
+                      </button>
+                      <button v-if="appt.status === 0" class="btn btn-danger btn-small" @click="cancelAppointment(appt.id)">
+                        取消
+                      </button>
+                      <span v-else-if="appt.remark" style="font-size:0.78rem;color:var(--gray-light);">{{ appt.remark }}</span>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Vaccination Records Table -->
+          <div v-else-if="activeTab === 'records'" class="records-table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th>编号</th>
+                  <th>疫苗名称与规格</th>
+                  <th>接种时间</th>
+                  <th>状态</th>
+                  <th>备注</th>
+                  <th>电子凭证</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-if="!filteredRecords.length">
+                  <td colspan="6" style="text-align:center; padding:36px; color:var(--gray-light);">
+                    暂无接种记录
+                  </td>
+                </tr>
+                <tr v-for="rec in filteredRecords" :key="rec.id">
+                  <td class="col-nowrap">#{{ rec.id }}</td>
+                  <td>
+                    <strong>{{ rec.vaccine?.name || '—' }}</strong>
+                    <div class="table-spec">{{ specText(rec.vaccine) }}</div>
+                  </td>
+                  <td class="col-nowrap">{{ formatDate(rec.vaccinationTime) }}</td>
+                  <td class="col-nowrap">
+                    <span :class="['status-badge', rec.status === 0 ? 'status-warning' : 'status-confirmed']">
+                      {{ rec.status === 0 ? '已安排' : '已接种' }}
+                    </span>
+                  </td>
+                  <td>{{ rec.notes || '—' }}</td>
+                  <td class="col-nowrap">
+                    <router-link v-if="rec.status === 1" :to="`/records/${rec.id}/certificate`" class="btn btn-secondary btn-small">
+                      <Award :size="14" /> 查看电子凭证
+                    </router-link>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Family Members Grid inside Profile -->
+          <div v-else>
+            <div v-if="familyLoading" style="text-align:center;padding:24px;">
+              <div class="loading"></div>
+            </div>
+            <div v-else-if="familyMembers.length === 0" class="family-empty">
+              <p>暂无家庭成员，添加后可在预约时一键为其代约</p>
+            </div>
+            <div v-else class="family-grid">
+              <div v-for="m in familyMembers" :key="m.id" class="family-card">
+                <div class="family-card-body">
+                  <div class="family-avatar">{{ (m.name || '?')[0] }}</div>
+                  <div class="family-details">
+                    <div class="family-name-row">
+                      <strong>{{ m.name }}</strong>
+                      <span v-if="m.relationship" class="family-rel">{{ m.relationship }}</span>
+                    </div>
+                    <span v-if="m.idCard">{{ maskIdCard(m.idCard) }}</span>
+                    <span v-if="m.phone">手机：{{ maskPhone(m.phone) }}</span>
+                    <span v-if="m.remark">{{ m.remark }}</span>
+                  </div>
+                </div>
+                <div class="family-card-actions">
+                  <button class="btn btn-outline btn-small" @click="openFamilyEdit(m)">编辑</button>
+                  <button class="btn btn-danger btn-small" @click="deleteFamilyMember(m.id)">删除</button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
       </div>
-    </div>
+    </main>
 
     <!-- Family Modal -->
     <div :class="['modal-overlay', { active: showFamilyModal }]" @click.self="showFamilyModal = false">
       <div class="modal-enhanced" style="max-width:480px;">
         <div class="modal-header">
-          <div class="modal-header-left"><span class="modal-header-icon">👤</span>
-            <h3>{{ editingFamily ? '编辑' : '添加' }}家庭成员</h3></div>
-          <button class="modal-close" @click="showFamilyModal = false">✕</button>
+          <div class="modal-header-left">
+            <span class="modal-header-icon"><Users :size="16" /></span>
+            <h3>{{ editingFamily ? '编辑' : '添加' }}家庭成员</h3>
+          </div>
+          <button class="modal-close" type="button" @click="showFamilyModal = false"><X :size="16" /></button>
         </div>
         <div class="modal-body">
           <form @submit.prevent="saveFamilyMember">
             <div class="form-group">
               <label>姓名 <span class="label-required">*</span></label>
-              <input v-model="familyForm.name" class="form-control" required placeholder="请输入姓名" maxlength="50"/>
+              <input v-model="familyForm.name" class="form-control" required placeholder="请输入姓名" maxlength="50" />
             </div>
             <div class="form-group">
               <label>关系</label>
@@ -188,22 +235,22 @@
             </div>
             <div class="form-group">
               <label>身份证号</label>
-              <input v-model="familyForm.idCard" class="form-control" placeholder="选填" maxlength="18"/>
+              <input v-model="familyForm.idCard" class="form-control" placeholder="选填" maxlength="18" />
             </div>
             <div class="form-group">
               <label>手机号</label>
-              <input v-model="familyForm.phone" class="form-control" placeholder="选填" maxlength="20"/>
+              <input v-model="familyForm.phone" class="form-control" placeholder="选填" maxlength="20" />
             </div>
             <div class="form-group">
               <label>真实姓名</label>
-              <input v-model="familyForm.realName" class="form-control" placeholder="选填" maxlength="50"/>
+              <input v-model="familyForm.realName" class="form-control" placeholder="选填" maxlength="50" />
             </div>
             <div class="form-group">
               <label>备注</label>
-              <input v-model="familyForm.remark" class="form-control" placeholder="选填" maxlength="500"/>
+              <input v-model="familyForm.remark" class="form-control" placeholder="选填" maxlength="500" />
             </div>
-            <button class="btn btn-shimmer" type="submit" style="width:100%;">
-              {{ editingFamily ? '保存修改' : '添加' }}
+            <button class="btn" type="submit" style="width:100%;">
+              {{ editingFamily ? '保存修改' : '添加成员' }}
             </button>
           </form>
         </div>
@@ -214,24 +261,23 @@
     <div :class="['modal-overlay', { active: showReschedule }]" @click.self="showReschedule = false">
       <div class="modal-enhanced" style="max-width:460px;">
         <div class="modal-header">
-          <div class="modal-header-left"><span class="modal-header-icon">📅</span>
-            <h3>改期预约</h3></div>
-          <button class="modal-close" @click="showReschedule = false">✕</button>
+          <div class="modal-header-left">
+            <span class="modal-header-icon"><Calendar :size="16" /></span>
+            <h3>预约改期</h3>
+          </div>
+          <button class="modal-close" type="button" @click="showReschedule = false"><X :size="16" /></button>
         </div>
         <div class="modal-body">
-          <div class="modal-vaccine-summary">
-            <div class="summary-row"><span class="label">疫苗</span><span
-                class="value">{{ rescheduleAppt?.vaccine?.name || '—' }}</span></div>
-            <div class="summary-row"><span class="label">原预约时间</span><span
-                class="value">{{ rescheduleAppt ? formatDate(rescheduleAppt.appointmentTime) : '—' }}</span></div>
+          <div class="reschedule-summary">
+            <div><span>预约疫苗</span><strong>{{ rescheduleAppt?.vaccine?.name || '—' }}</strong></div>
+            <div><span>原预约时间</span><strong>{{ rescheduleAppt ? formatDate(rescheduleAppt.appointmentTime) : '—' }}</strong></div>
           </div>
           <form @submit.prevent="submitReschedule">
             <div class="form-group">
               <label>新预约时间 <span class="label-required">*</span></label>
-              <input v-model="newAppointmentTime" type="datetime-local" class="form-control" required
-                     :min="minDateTime"/>
+              <input v-model="newAppointmentTime" type="datetime-local" class="form-control" required :min="minDateTime" />
             </div>
-            <button class="btn btn-shimmer" type="submit" style="width:100%;">确认改期</button>
+            <button class="btn" type="submit" style="width:100%;">确认改期</button>
           </form>
         </div>
       </div>
@@ -239,53 +285,50 @@
 
     <!-- Payment Modal -->
     <div :class="['modal-overlay', { active: showPayModal }]" @click.self="closePayModal">
-      <div class="modal-enhanced pay-modal">
+      <div class="modal-enhanced" style="max-width:440px;">
         <div class="modal-header">
-          <div class="modal-header-left"><span class="modal-header-icon">💳</span>
-            <h3>确认支付</h3></div>
-          <button v-if="!isPaying && !paySuccess" class="modal-close" @click="closePayModal">✕</button>
+          <div class="modal-header-left">
+            <span class="modal-header-icon"><CreditCard :size="16" /></span>
+            <h3>确认在线支付</h3>
+          </div>
+          <button v-if="!isPaying && !paySuccess" class="modal-close" type="button" @click="closePayModal">
+            <X :size="16" />
+          </button>
         </div>
         <div class="modal-body" v-if="payingAppt">
           <div v-if="!isPaying && !paySuccess">
             <div class="pay-vaccine-info">
-              <div class="pay-vaccine-icon">💉</div>
-              <div class="pay-vaccine-details">
+              <div class="pay-icon-box"><Syringe :size="20" /></div>
+              <div>
                 <h4>{{ payingAppt.vaccine?.name || '疫苗' }}</h4>
                 <p>{{ specText(payingAppt.vaccine) }}</p>
               </div>
             </div>
             <div class="pay-info-grid">
-              <div class="pay-info-row">
-                <span class="pay-label">预约编号</span>
-                <span class="pay-value">#{{ payingAppt.id }}</span>
-              </div>
-              <div class="pay-info-row">
-                <span class="pay-label">预约时间</span>
-                <span class="pay-value">{{ formatDate(payingAppt.appointmentTime) }}</span>
-              </div>
-              <div class="pay-info-row pay-total">
-                <span class="pay-label">应付金额</span>
-                <span class="pay-value pay-price">{{
-                    payingAppt.vaccine?.price != null ? '¥' + Number(payingAppt.vaccine.price).toFixed(2) : '¥0.00'
-                  }}</span>
+              <div class="pay-info-row"><span>预约编号</span><strong>#{{ payingAppt.id }}</strong></div>
+              <div class="pay-info-row"><span>预约时间</span><strong>{{ formatDate(payingAppt.appointmentTime) }}</strong></div>
+              <div class="pay-info-row total">
+                <span>应付金额</span>
+                <strong class="pay-price">
+                  {{ payingAppt.vaccine?.price != null ? `¥${Number(payingAppt.vaccine.price).toFixed(2)}` : '¥0.00' }}
+                </strong>
               </div>
             </div>
-            <button class="btn btn-shimmer pay-confirm-btn" @click="processPayment">
-              💳 确认支付 {{
-                payingAppt.vaccine?.price != null ? '¥' + Number(payingAppt.vaccine.price).toFixed(0) : '¥0'
-              }}
+            <button class="btn" style="width:100%;" @click="processPayment">
+              <CreditCard :size="16" />
+              <span>确认支付 {{ payingAppt.vaccine?.price != null ? `¥${Number(payingAppt.vaccine.price).toFixed(0)}` : '¥0' }}</span>
             </button>
           </div>
-          <div v-else-if="isPaying" class="pay-processing">
-            <div class="pay-spinner"></div>
-            <p class="pay-processing-text">正在处理支付...</p>
-            <p class="pay-processing-hint">请稍候，正在连接支付网关</p>
+          <div v-else-if="isPaying" class="pay-state-box">
+            <div class="loading"></div>
+            <h4>正在处理支付...</h4>
+            <p>请稍候，正在连接安全支付网关</p>
           </div>
-          <div v-else-if="paySuccess" class="pay-success">
-            <div class="pay-success-icon">✅</div>
-            <h3>支付成功！</h3>
-            <p>您的预约已确认，请按时前往接种</p>
-            <button class="btn btn-shimmer" style="margin-top:16px;width:100%;" @click="closePayModal">完成</button>
+          <div v-else-if="paySuccess" class="pay-state-box">
+            <div class="pay-ok-badge"><CheckCircle2 :size="30" /></div>
+            <h4>支付成功！</h4>
+            <p>您的预约名额已锁定，请按时携带身份证前往接种</p>
+            <button class="btn" style="width:100%;" @click="closePayModal">完成</button>
           </div>
         </div>
       </div>
@@ -298,6 +341,7 @@
 <script setup>
 import {computed, onMounted, reactive, ref} from 'vue'
 import {useRouter} from 'vue-router'
+import {Award, Calendar, CheckCircle2, CreditCard, Plus, Search, Syringe, Users, X} from 'lucide-vue-next'
 import SiteHeader from '@/components/SiteHeader.vue'
 import SiteFooter from '@/components/SiteFooter.vue'
 import ModalMessage from '@/components/ModalMessage.vue'
@@ -308,22 +352,24 @@ const router = useRouter()
 const auth = useAuthStore()
 const modalRef = ref(null)
 
+const activeTab = ref('appointments')
+const filterQuery = ref('')
 const appointments = ref([])
 const records = ref([])
 const pendingCount = ref(0)
 const completedCount = ref(0)
+const unpaidCount = computed(() => appointments.value.filter(a => a.status === 0 && a.paymentStatus !== 1).length)
+
 const showReschedule = ref(false)
 const rescheduleAppt = ref(null)
 const newAppointmentTime = ref('')
 const minDateTime = computed(() => new Date(Date.now() + 3600000).toISOString().slice(0, 16))
 
-// Payment
 const showPayModal = ref(false)
 const payingAppt = ref(null)
 const isPaying = ref(false)
 const paySuccess = ref(false)
 
-// Family members
 const familyMembers = ref([])
 const familyLoading = ref(false)
 const showFamilyModal = ref(false)
@@ -331,24 +377,34 @@ const editingFamily = ref(null)
 const emptyFamilyForm = () => ({name: '', relationship: '', idCard: '', phone: '', realName: '', remark: ''})
 const familyForm = reactive(emptyFamilyForm())
 
+const filteredAppointments = computed(() => {
+  const kw = filterQuery.value.trim().toLowerCase()
+  if (!kw) return appointments.value
+  return appointments.value.filter(a => (a.vaccine?.name || '').toLowerCase().includes(kw))
+})
+
+const filteredRecords = computed(() => {
+  const kw = filterQuery.value.trim().toLowerCase()
+  if (!kw) return records.value
+  return records.value.filter(r => (r.vaccine?.name || '').toLowerCase().includes(kw))
+})
+
 function showAlert(message, type = 'success') {
   modalRef.value?.showModal(message, type)
 }
 
 function specText(vaccine) {
   if (!vaccine) return '—'
-  return [vaccine.brand, vaccine.dosage].filter(Boolean).join(' | ') || '—'
+  return [vaccine.brand, vaccine.dosage].filter(Boolean).join(' · ') || '—'
 }
 
 const STATUS_LABELS = {0: '已预约', 1: '已完成', 2: '未到场', 3: '已取消'}
-const STATUS_BG = {0: '#fff7ed', 1: '#f0fdf4', 2: '#fee2e2', 3: '#f5f5f5'}
-const STATUS_COLOR = {0: '#c2410c', 1: '#16a34a', 2: '#dc2626', 3: '#6b7280'}
-
-function statusLabel(status) {
-  return STATUS_LABELS[status] || '未知'
-}
-function statusStyle(status) {
-  return `display:inline-block;padding:5px 18px; border-radius:50px; font-size:0.82rem; font-weight:600; background:${STATUS_BG[status] || '#f5f5f5'}; color:${STATUS_COLOR[status] || '#6b7280'};`
+function statusLabel(status) { return STATUS_LABELS[status] || '未知' }
+function statusBadgeClass(status) {
+  if (status === 0) return 'status-pending'
+  if (status === 1) return 'status-completed'
+  if (status === 2) return 'status-danger'
+  return 'status-cancelled'
 }
 
 function formatDate(dateStr) {
@@ -376,8 +432,7 @@ async function loadRecords() {
   try {
     const response = await api.get(`/vaccination-records/user/${auth.currentUser.id}`)
     records.value = response.data
-  } catch { /* silent */
-  }
+  } catch { /* silent */ }
 }
 
 async function cancelAppointment(appointmentId) {
@@ -409,7 +464,7 @@ async function processPayment() {
   isPaying.value = true
   try {
     await api.post(`/appointments/${payingAppt.value.id}/pay`, {userId: auth.currentUser.id, remark: ''})
-    await new Promise(resolve => setTimeout(resolve, 1500))
+    await new Promise(resolve => setTimeout(resolve, 1000))
     isPaying.value = false
     paySuccess.value = true
     await loadAppointments()
@@ -428,12 +483,12 @@ function openReschedule(appt) {
 
 async function submitReschedule() {
   if (!newAppointmentTime.value) {
-    showAlert('请选择新时间', 'error');
+    showAlert('请选择新时间', 'error')
     return
   }
   const dt = new Date(newAppointmentTime.value)
   if (dt.getDay() === 0) {
-    showAlert('周日休息', 'error');
+    showAlert('周日休息', 'error')
     return
   }
   try {
@@ -449,7 +504,6 @@ async function submitReschedule() {
   }
 }
 
-// ── Family members ──────────────────────────────────────────
 function maskIdCard(c) {
   return c && c.length > 8 ? c.substring(0, 3) + '****' + c.substring(c.length - 4) : c || '—'
 }
@@ -463,8 +517,8 @@ async function loadFamilyMembers() {
   try {
     const res = await api.get(`/family-members/user/${auth.currentUser.id}`)
     familyMembers.value = res.data
-  } catch { /* silent */
-  } finally {
+  } catch { /* silent */ }
+  finally {
     familyLoading.value = false
   }
 }
@@ -488,7 +542,7 @@ function openFamilyEdit(member) {
 
 async function saveFamilyMember() {
   if (!familyForm.name.trim()) {
-    showAlert('请填写姓名', 'error');
+    showAlert('请填写姓名', 'error')
     return
   }
   try {
@@ -538,86 +592,110 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.btn-pay {
-  background: linear-gradient(135deg, #16a34a, #22c55e);
-  color: white;
-  border: none;
+.profile-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
 }
 
-.btn-pay:hover {
-  background: linear-gradient(135deg, #15803d, #16a34a);
+.profile-tabs {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tab-pill {
+  padding: 7px 15px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+  font-size: 0.84rem;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: var(--transition-fast);
+}
+
+.tab-pill.active {
+  background: var(--primary-color);
+  border-color: var(--primary-color);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+.search-mini {
+  position: relative;
+  width: 240px;
+}
+
+.search-mini-icon {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--gray-light);
+}
+
+.search-mini input {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px 0 32px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--border-radius-sm);
+  background: var(--bg-page);
+  font-size: 0.82rem;
+  font-family: inherit;
 }
 
 .action-btns {
   display: flex;
   gap: 6px;
-  flex-wrap: wrap;
-}
-
-/* Family Section */
-.family-section-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 0;
-}
-
-.family-section-header h2 {
-  margin-bottom: 0 !important;
-}
-
-.family-section-header h2::after {
-  display: none;
 }
 
 .family-empty {
   text-align: center;
-  padding: 24px;
+  padding: 28px;
   color: var(--gray-light);
   font-size: 0.88rem;
 }
 
 .family-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 12px;
-  margin-top: 16px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
 }
 
 .family-card {
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  padding: 14px 18px;
+  background: var(--bg-page);
+  border: 1px solid var(--border-color);
+  border-radius: var(--border-radius);
+  padding: 16px;
   display: flex;
-  justify-content: space-between;
-  align-items: center;
+  flex-direction: column;
   gap: 12px;
-  transition: var(--transition);
-}
-
-.family-card:hover {
-  border-color: var(--primary-color);
-  box-shadow: 0 4px 12px rgba(67, 97, 238, 0.08);
 }
 
 .family-card-body {
   display: flex;
   align-items: center;
   gap: 12px;
-  flex: 1;
-  min-width: 0;
 }
 
 .family-avatar {
   width: 40px;
   height: 40px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #e0e7ff, #c7d2fe);
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-tint);
+  color: var(--primary-color);
+  font-weight: 700;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 20px;
   flex-shrink: 0;
 }
 
@@ -625,200 +703,145 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: 0.82rem;
   min-width: 0;
 }
 
+.family-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .family-details strong {
+  font-size: 0.92rem;
   color: var(--dark-color);
-  font-size: 0.9rem;
 }
 
 .family-rel {
-  color: var(--primary-color);
-  font-weight: 500;
-  font-size: 0.78rem;
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
 }
 
 .family-details span {
-  color: var(--gray-light);
   font-size: 0.76rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.family-remark {
-  font-style: italic;
+  color: var(--gray-light);
 }
 
 .family-card-actions {
   display: flex;
-  gap: 5px;
-  flex-shrink: 0;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-color);
 }
 
-/* Payment Modal */
-.pay-modal {
-  max-width: 440px;
+.reschedule-summary {
+  background: var(--bg-page);
+  border: 1px solid var(--border-color);
+  border-radius: var(--border-radius-sm);
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.84rem;
 }
+
+.reschedule-summary div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.reschedule-summary span { color: var(--gray-light); }
 
 .pay-vaccine-info {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 16px;
-  background: linear-gradient(135deg, #f0fdf4, #dcfce7);
-  border-radius: 12px;
-  margin-bottom: 20px;
-  border: 1px solid #bbf7d0;
+  gap: 12px;
+  padding: 14px;
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-tint);
+  border-radius: var(--border-radius);
+  margin-bottom: 16px;
 }
 
-.pay-vaccine-icon {
-  font-size: 36px;
-  flex-shrink: 0;
+.pay-icon-box {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: #FFFFFF;
+  color: var(--primary-color);
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
-.pay-vaccine-details h4 {
-  font-size: 1rem;
-  font-weight: 700;
-  color: var(--dark-color);
-  margin: 0 0 4px;
-}
-
-.pay-vaccine-details p {
-  font-size: 0.82rem;
-  color: #64748b;
-  margin: 0;
-}
+.pay-vaccine-info h4 { margin: 0 0 2px; font-size: 0.95rem; }
+.pay-vaccine-info p { margin: 0; font-size: 0.78rem; color: var(--gray-color); }
 
 .pay-info-grid {
-  background: #f8fafc;
-  border-radius: 12px;
-  padding: 12px 16px;
-  margin-bottom: 20px;
-  border: 1px solid #e2e8f0;
+  background: var(--bg-page);
+  border-radius: var(--border-radius-sm);
+  padding: 12px 14px;
+  margin-bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.85rem;
 }
 
 .pay-info-row {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  padding: 8px 0;
-  border-bottom: 1px solid #f1f5f9;
 }
 
-.pay-info-row:last-child {
-  border-bottom: none;
+.pay-info-row span { color: var(--gray-light); }
+.pay-info-row.total {
+  padding-top: 8px;
+  border-top: 1px solid var(--border-color);
+  font-size: 0.95rem;
 }
 
-.pay-label {
-  font-size: 0.85rem;
-  color: #64748b;
-}
+.pay-price { color: var(--primary-color); font-size: 1.15rem; }
 
-.pay-value {
-  font-size: 0.88rem;
-  font-weight: 600;
-  color: var(--dark-color);
-}
-
-.pay-total {
-  padding-top: 12px;
-  margin-top: 4px;
-  border-top: 2px dashed #e2e8f0;
-  border-bottom: none;
-}
-
-.pay-price {
-  font-size: 1.2rem;
-  font-weight: 800;
-  color: #dc2626;
-}
-
-.pay-confirm-btn {
-  width: 100%;
-  padding: 14px;
-  font-size: 1rem;
-}
-
-/* Processing */
-.pay-processing {
+.pay-state-box {
+  text-align: center;
+  padding: 20px 8px;
   display: flex;
   flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.pay-ok-badge {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--success-soft);
+  color: var(--success-color);
+  display: flex;
   align-items: center;
   justify-content: center;
-  padding: 40px 20px;
 }
 
-.pay-spinner {
-  width: 60px;
-  height: 60px;
-  border: 5px solid #e2e8f0;
-  border-top-color: var(--primary-color);
-  border-radius: 50%;
-  animation: paySpin 0.8s linear infinite;
-  margin-bottom: 20px;
-}
-
-@keyframes paySpin {
-  to {
-    transform: rotate(360deg);
+@media (max-width: 960px) {
+  .family-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-.pay-processing-text {
-  font-size: 1.05rem;
-  font-weight: 700;
-  color: var(--dark-color);
-  margin: 0 0 6px;
-}
-
-.pay-processing-hint {
-  font-size: 0.82rem;
-  color: #94a3b8;
-  margin: 0;
-}
-
-/* Success */
-.pay-success {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 30px 20px;
-  text-align: center;
-}
-
-.pay-success-icon {
-  font-size: 56px;
-  margin-bottom: 12px;
-  animation: paySuccessPop 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-
-@keyframes paySuccessPop {
-  0% {
-    transform: scale(0);
-    opacity: 0;
+@media (max-width: 640px) {
+  .family-grid {
+    grid-template-columns: 1fr;
   }
-  60% {
-    transform: scale(1.2);
-  }
-  100% {
-    transform: scale(1);
-    opacity: 1;
-  }
-}
 
-.pay-success h3 {
-  font-size: 1.2rem;
-  font-weight: 700;
-  color: #16a34a;
-  margin: 0 0 8px;
-}
-
-.pay-success p {
-  font-size: 0.88rem;
-  color: #64748b;
-  margin: 0;
+  .search-mini {
+    width: 100%;
+  }
 }
 </style>

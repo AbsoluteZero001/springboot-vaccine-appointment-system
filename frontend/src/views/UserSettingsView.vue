@@ -1,233 +1,229 @@
 <template>
   <div>
-    <SiteHeader active-nav="/settings"/>
+    <SiteHeader active-nav="/settings" />
 
-    <div class="container">
-      <ModalMessage ref="modalRef"/>
+    <main class="homepage-main">
+      <div class="container">
+        <ModalMessage ref="modalRef" />
 
-      <!-- Banner -->
-      <div class="dashboard-banner-enhanced" style="margin-bottom: 28px;">
-        <div class="banner-bg-decoration">
-          <div class="banner-circle c1"></div>
-          <div class="banner-circle c2"></div>
-        </div>
-        <div class="banner-content">
-          <div class="banner-text">
-            <h2>👤 个人资料</h2>
-            <p class="banner-subtitle">管理您的头像、昵称、实名认证等个人信息</p>
+        <div class="dashboard-banner-enhanced">
+          <div class="banner-content">
+            <div class="banner-text">
+              <h2>个人资料与账号安全</h2>
+              <p class="banner-subtitle">管理头像、实名建档状态、邮箱/手机绑定与登录密码</p>
+            </div>
           </div>
         </div>
-      </div>
 
-      <div class="settings-layout">
-        <!-- Left: Avatar & Verification -->
-        <div class="settings-sidebar">
-          <div class="card card-avatar-section">
-            <div class="avatar-upload">
-              <div
+        <div class="settings-layout">
+          <!-- Left: Avatar & Verification -->
+          <div class="settings-sidebar">
+            <div class="card card-avatar-section">
+              <div class="avatar-upload">
+                <div
                   class="avatar-preview"
                   :style="avatarPreview ? `background-image:url(${avatarPreview})` : ''"
                   @click="triggerAvatarUpload"
                   title="点击更换头像"
-              >
-                <span v-if="!avatarPreview" class="avatar-initial">{{
-                    (userForm.nickname || auth.currentUser?.username || '?')[0].toUpperCase()
-                  }}</span>
-                <div class="avatar-overlay">
-                  <span>📷</span>
+                >
+                  <span v-if="!avatarPreview" class="avatar-initial">
+                    {{ (userForm.nickname || auth.currentUser?.username || '?')[0].toUpperCase() }}
+                  </span>
+                  <div class="avatar-overlay">
+                    <Upload :size="20" />
+                  </div>
+                </div>
+                <input ref="avatarInputRef" type="file" accept="image/*" style="display:none" @change="handleAvatarChange" />
+                <strong style="font-size:0.96rem;">{{ userForm.nickname || auth.currentUser?.username }} (@{{ auth.currentUser?.username }})</strong>
+                <button type="button" class="btn btn-outline btn-small" @click="triggerAvatarUpload">
+                  <Upload :size="13" /> 更换头像照片
+                </button>
+              </div>
+            </div>
+
+            <div class="card" v-if="auth.currentUser?.isVerified !== 1">
+              <h3 class="card-title-icon"><ShieldCheck :size="17" /> 实名认证</h3>
+              <div class="verify-notice">
+                <Lock :size="16" class="notice-icon" />
+                <div>
+                  <strong>请先完成实名认证</strong>
+                  <p>根据《疫苗管理法》规定，接种疫苗须实名登记。</p>
                 </div>
               </div>
-              <input ref="avatarInputRef" type="file" accept="image/*" style="display:none"
-                     @change="handleAvatarChange"/>
-              <p class="avatar-hint">点击头像更换</p>
-            </div>
-          </div>
-
-          <!-- Real-name verification -->
-          <div class="card" v-if="auth.currentUser?.isVerified !== 1">
-            <h3>🛡️ 实名认证</h3>
-            <div class="verify-notice">
-              <span class="notice-icon">🔒</span>
-              <div>
-                <strong>请先完成实名认证</strong>
-                <p>根据《疫苗管理法》规定，接种疫苗须实名登记。您提交的信息仅用于正规医疗机构疫苗接种登记，不会对外泄露。</p>
-              </div>
-            </div>
-            <form @submit.prevent="submitVerify">
-              <div class="form-group">
-                <label>真实姓名 <span class="label-required">*</span></label>
-                <input v-model="verifyForm.realName" class="form-control input-enhanced" placeholder="请输入真实姓名"
-                       required type="text" maxlength="50"/>
-              </div>
-              <div class="form-group">
-                <label>身份证号码 <span class="label-required">*</span></label>
-                <input v-model="verifyForm.idCard" class="form-control input-enhanced"
-                       placeholder="请输入18位身份证号码" required type="text" maxlength="18"/>
-                <p class="verify-hint">格式：前6位地区码 + 8位出生日期 + 3位顺序码 + 1位校验码</p>
-              </div>
-              <button class="btn btn-shimmer" type="submit" style="width:100%;">提交认证</button>
-            </form>
-          </div>
-          <div class="card" v-else>
-            <h3>🛡️ 实名认证</h3>
-            <div style="display:flex;align-items:center;gap:10px;padding:12px;background:#f0fdf4;border-radius:10px;">
-              <span style="font-size:28px;">✅</span>
-              <div>
-                <strong style="color:#16a34a;">已实名认证</strong>
-                <p style="font-size:0.82rem;color:#64748b;margin:2px 0 0;">{{ auth.currentUser.realName }} ·
-                  {{ maskIdCard(auth.currentUser.idCard || '') }}</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Right: Profile form -->
-        <div class="settings-main">
-          <div class="card">
-            <h3>编辑资料</h3>
-            <form @submit.prevent="saveProfile">
-              <!-- Username modification -->
-              <div class="form-group">
-                <label>用户名 <span class="label-required">*</span></label>
-                <div class="input-with-button">
-                  <input v-model="usernameForm.newUsername" class="form-control input-enhanced"
-                         placeholder="修改用户名" type="text" maxlength="50"
-                         :disabled="!canChangeUsername"/>
-                  <button type="button" class="btn btn-small"
-                          :disabled="!canChangeUsername || !usernameForm.newUsername.trim()"
-                          @click="saveUsername">
-                    {{ canChangeUsername ? '修改' : '冷却中' }}
-                  </button>
-                </div>
-                <p class="field-hint">
-                  ⚠️ 用户名是识别账户的唯一身份，每年仅可修改一次。
-                  <span v-if="!canChangeUsername && usernameCooldownDays > 0">
-                    还需等待 <strong>{{ usernameCooldownDays }}</strong> 天。
-                  </span>
-                  <span v-else-if="auth.currentUser?.lastUsernameChangeTime">
-                    下次可修改日期：<strong>{{ nextChangeDate }}</strong>
-                  </span>
-                </p>
-              </div>
-              <div class="form-group">
-                <label>昵称 <span class="label-required">*</span></label>
-                <input v-model="userForm.nickname" class="form-control input-enhanced" placeholder="设置您的昵称"
-                       required type="text" maxlength="50"/>
-              </div>
-              <div class="form-row">
+              <form @submit.prevent="submitVerify">
                 <div class="form-group">
-                  <label>性别</label>
-                  <select v-model.number="userForm.gender" class="form-control input-enhanced">
-                    <option :value="0">未知</option>
-                    <option :value="1">男</option>
-                    <option :value="2">女</option>
-                  </select>
+                  <label>真实姓名 <span class="label-required">*</span></label>
+                  <input v-model="verifyForm.realName" class="form-control" placeholder="请输入真实姓名" required type="text" maxlength="50" />
                 </div>
                 <div class="form-group">
-                  <label>生日</label>
-                  <input v-model="userForm.birthday" class="form-control input-enhanced" type="date"/>
+                  <label>身份证号码 <span class="label-required">*</span></label>
+                  <input v-model="verifyForm.idCard" class="form-control" placeholder="请输入18位身份证号码" required type="text" maxlength="18" />
+                </div>
+                <button class="btn" type="submit" style="width:100%;">提交认证</button>
+              </form>
+            </div>
+
+            <div class="card" v-else>
+              <h3 class="card-title-icon"><ShieldCheck :size="17" style="color:var(--success-color);" /> 实名认证状态</h3>
+              <div class="verified-box">
+                <CheckCircle2 :size="22" style="color:var(--success-color);flex-shrink:0;" />
+                <div>
+                  <strong>已完成实名建档</strong>
+                  <p>{{ auth.currentUser.realName }} · {{ maskIdCard(auth.currentUser.idCard || '') }}</p>
                 </div>
               </div>
-              <div class="form-group">
-                <label>邮箱</label>
-                <div class="input-with-button">
-                  <input :value="auth.currentUser?.email || '未绑定邮箱（历史兼容账户）'" class="form-control input-enhanced"
-                         disabled type="text"/>
-                  <button type="button" class="btn btn-small" @click="openEmailModal">
-                    {{ auth.currentUser?.email ? '更换' : '绑定验证' }}
-                  </button>
-                </div>
-                <p class="field-hint">
-                  <span v-if="auth.currentUser?.emailVerified === 1" style="color:#16a34a;font-weight:600;">✅ 邮箱已验证</span>
-                  <span v-else style="color:#d97706;font-weight:600;">⚠️ 未绑定或未验证邮箱，建议绑定以便使用邮箱登录及找回密码</span>
-                </p>
-              </div>
-              <div class="form-group">
-                <label>手机号</label>
-                <div class="input-with-button">
-                  <input :value="userForm.phone || '未绑定手机号'" class="form-control input-enhanced"
-                         disabled type="text"/>
-                  <button type="button" class="btn btn-small" @click="openPhoneModal">
-                    {{ userForm.phone ? '安全变更' : '绑定' }}
-                  </button>
-                </div>
-                <p class="field-hint">
-                  <span v-if="!userForm.phone">未绑定手机号（选填）。</span>
-                  <span v-else-if="auth.currentUser?.phoneVerified === 1" style="color:#16a34a;font-weight:600;">✅ 已验证手机号</span>
-                  <span v-else style="color:#64748b;">已绑定（当前系统未接入短信验证，状态：未短信验证；变更需验证账户密码与邮箱验证码）</span>
-                </p>
-              </div>
-              <div class="form-group">
-                <label>备注</label>
-                <textarea v-model="userForm.remark" class="form-control input-enhanced" placeholder="备注信息（选填）"
-                          rows="3" maxlength="500"></textarea>
-              </div>
-              <button class="btn btn-shimmer" type="submit" style="width:100%;">💾 保存修改</button>
-            </form>
+            </div>
           </div>
 
-          <!-- Change Password Card -->
-          <div class="card" style="margin-top:24px;">
-            <h3>🔒 修改密码</h3>
-            <form @submit.prevent="submitPasswordChange">
-              <div class="form-group">
-                <label>当前密码 <span class="label-required">*</span></label>
-                <input v-model="pwdForm.oldPassword" autocomplete="current-password" class="form-control input-enhanced"
-                       maxlength="72" placeholder="请输入当前登录密码" required type="password"/>
-              </div>
-              <div class="form-row">
+          <!-- Right: Profile Form & Security -->
+          <div class="settings-main">
+            <div class="card">
+              <h3>编辑个人资料</h3>
+              <form @submit.prevent="saveProfile">
+                <div class="form-row">
+                  <div class="form-group">
+                    <label>用户名 <span class="label-required">*</span></label>
+                    <div class="input-with-button">
+                      <input
+                        v-model="usernameForm.newUsername"
+                        class="form-control"
+                        placeholder="修改用户名"
+                        type="text"
+                        maxlength="50"
+                        :disabled="!canChangeUsername"
+                      />
+                      <button
+                        type="button"
+                        class="btn btn-outline btn-small"
+                        :disabled="!canChangeUsername || !usernameForm.newUsername.trim()"
+                        @click="saveUsername"
+                      >
+                        {{ canChangeUsername ? '修改' : '冷却中' }}
+                      </button>
+                    </div>
+                    <p class="field-hint">
+                      每年限修改一次。
+                      <span v-if="!canChangeUsername && usernameCooldownDays > 0">还需等待 <strong>{{ usernameCooldownDays }}</strong> 天。</span>
+                      <span v-else-if="auth.currentUser?.lastUsernameChangeTime">下次可改：<strong>{{ nextChangeDate }}</strong></span>
+                    </p>
+                  </div>
+
+                  <div class="form-group">
+                    <label>显示昵称 <span class="label-required">*</span></label>
+                    <input v-model="userForm.nickname" class="form-control" placeholder="设置您的昵称" required type="text" maxlength="50" />
+                  </div>
+                </div>
+
+                <div class="form-row">
+                  <div class="form-group">
+                    <label>性别</label>
+                    <select v-model.number="userForm.gender" class="form-control">
+                      <option :value="0">未知</option>
+                      <option :value="1">男</option>
+                      <option :value="2">女</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label>生日</label>
+                    <input v-model="userForm.birthday" class="form-control" type="date" />
+                  </div>
+                </div>
+
+                <div class="form-group">
+                  <label>绑定邮箱</label>
+                  <div class="input-with-button">
+                    <input :value="auth.currentUser?.email || '未绑定邮箱（历史兼容账户）'" class="form-control" disabled type="text" />
+                    <button type="button" class="btn btn-secondary btn-small" @click="openEmailModal">
+                      {{ auth.currentUser?.email ? '更换' : '绑定验证' }}
+                    </button>
+                  </div>
+                  <p class="field-hint">
+                    <span v-if="auth.currentUser?.emailVerified === 1" style="color:var(--success-color);font-weight:600;">已验证邮箱</span>
+                    <span v-else style="color:var(--warning-color);font-weight:600;">未绑定或未验证邮箱，建议绑定</span>
+                  </p>
+                </div>
+
+                <div class="form-group">
+                  <label>手机号码</label>
+                  <div class="input-with-button">
+                    <input :value="userForm.phone || '未绑定手机号'" class="form-control" disabled type="text" />
+                    <button type="button" class="btn btn-secondary btn-small" @click="openPhoneModal">
+                      {{ userForm.phone ? '安全变更' : '绑定' }}
+                    </button>
+                  </div>
+                  <p class="field-hint">
+                    <span v-if="!userForm.phone">未绑定手机号（选填）。</span>
+                    <span v-else-if="auth.currentUser?.phoneVerified === 1" style="color:var(--success-color);font-weight:600;">已验证手机号</span>
+                    <span v-else>已绑定（未短信验证，变更需验证密码与邮箱验证码）</span>
+                  </p>
+                </div>
+
+                <div class="form-group">
+                  <label>备注</label>
+                  <textarea v-model="userForm.remark" class="form-control" placeholder="备注信息（选填）" rows="3" maxlength="500"></textarea>
+                </div>
+
+                <div style="display:flex; justify-content:flex-end;">
+                  <button class="btn" type="submit">保存个人资料</button>
+                </div>
+              </form>
+            </div>
+
+            <div class="card">
+              <h3 class="card-title-icon"><Lock :size="17" /> 修改登录密码</h3>
+              <form @submit.prevent="submitPasswordChange">
+                <div class="form-group">
+                  <label>当前密码 <span class="label-required">*</span></label>
+                  <input v-model="pwdForm.oldPassword" autocomplete="current-password" class="form-control" maxlength="72" placeholder="请输入当前登录密码" required type="password" />
+                </div>
                 <div class="form-group">
                   <label>新密码 <span class="label-required">*</span></label>
-                  <input v-model="pwdForm.newPassword" autocomplete="new-password" class="form-control input-enhanced"
-                         maxlength="72" minlength="6" placeholder="至少6位新密码" required type="password"/>
+                  <input v-model="pwdForm.newPassword" autocomplete="new-password" class="form-control" maxlength="72" minlength="6" placeholder="至少6位新密码" required type="password" />
                 </div>
                 <div class="form-group">
                   <label>确认新密码 <span class="label-required">*</span></label>
-                  <input v-model="pwdForm.confirmPassword" autocomplete="new-password" class="form-control input-enhanced"
-                         maxlength="72" minlength="6" placeholder="请再次输入新密码" required type="password"/>
+                  <input v-model="pwdForm.confirmPassword" autocomplete="new-password" class="form-control" maxlength="72" minlength="6" placeholder="请再次输入新密码" required type="password" />
                 </div>
-              </div>
-              <button class="btn btn-shimmer" type="submit" style="width:100%;">更新密码</button>
-            </form>
+                <div style="display:flex; justify-content:flex-end;">
+                  <button class="btn" type="submit">更新密码</button>
+                </div>
+              </form>
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </main>
 
     <!-- Bind / Update Email Modal -->
     <div v-if="showEmailModal" :class="['modal-overlay', { active: showEmailModal }]" @click.self="showEmailModal = false">
-      <div class="modal-enhanced" style="max-width:440px;">
+      <div class="modal-enhanced" style="max-width:460px;">
         <div class="modal-header">
           <div class="modal-header-left">
-            <span class="modal-header-icon">✉️</span>
+            <span class="modal-header-icon"><Mail :size="16" /></span>
             <h3>{{ auth.currentUser?.email ? '更换绑定邮箱' : '绑定并验证邮箱' }}</h3>
           </div>
-          <button class="modal-close" type="button" @click="showEmailModal = false">✕</button>
+          <button class="modal-close" type="button" @click="showEmailModal = false"><X :size="16" /></button>
         </div>
         <div class="modal-body">
           <form @submit.prevent="submitEmailBind">
             <div class="form-group">
               <label>当前登录密码 <span class="label-required">*</span></label>
-              <input v-model="emailBindForm.currentPassword" class="form-control input-enhanced"
-                     placeholder="请输入当前密码确认身份" required type="password"/>
+              <input v-model="emailBindForm.currentPassword" class="form-control" placeholder="请输入当前密码确认身份" required type="password" />
             </div>
             <div class="form-group">
               <label>新邮箱地址 <span class="label-required">*</span></label>
-              <input v-model="emailBindForm.email" class="form-control input-enhanced"
-                     placeholder="请输入真实可收信的邮箱" required type="email"/>
+              <input v-model="emailBindForm.email" class="form-control" placeholder="请输入真实可收信的邮箱" required type="email" />
             </div>
             <div class="form-group">
               <label>邮箱验证码 <span class="label-required">*</span></label>
               <div class="input-with-button">
-                <input v-model="emailBindForm.emailCode" class="form-control input-enhanced"
-                       maxlength="6" placeholder="6位数字验证码" required type="text"/>
-                <button :disabled="emailCodeSending || emailCountdown > 0" class="btn btn-small"
-                        type="button" @click="sendEmailBindCode">
+                <input v-model="emailBindForm.emailCode" class="form-control" maxlength="6" placeholder="6位数字验证码" required type="text" />
+                <button :disabled="emailCodeSending || emailCountdown > 0" class="btn btn-secondary btn-small" type="button" @click="sendEmailBindCode">
                   {{ emailCountdown > 0 ? `${emailCountdown}s` : (emailCodeSending ? '发送中' : '获取验证码') }}
                 </button>
               </div>
             </div>
-            <button class="btn btn-shimmer" type="submit" style="width:100%;">确认绑定</button>
+            <button class="btn" type="submit" style="width:100%;">确认绑定</button>
           </form>
         </div>
       </div>
@@ -235,53 +231,50 @@
 
     <!-- Bind / Change Phone Modal -->
     <div v-if="showPhoneModal" :class="['modal-overlay', { active: showPhoneModal }]" @click.self="showPhoneModal = false">
-      <div class="modal-enhanced" style="max-width:440px;">
+      <div class="modal-enhanced" style="max-width:460px;">
         <div class="modal-header">
           <div class="modal-header-left">
-            <span class="modal-header-icon">📱</span>
+            <span class="modal-header-icon"><Phone :size="16" /></span>
             <h3>{{ userForm.phone ? '安全变更手机号' : '绑定手机号' }}</h3>
           </div>
-          <button class="modal-close" type="button" @click="showPhoneModal = false">✕</button>
+          <button class="modal-close" type="button" @click="showPhoneModal = false"><X :size="16" /></button>
         </div>
         <div class="modal-body">
           <form @submit.prevent="submitPhoneUpdate">
             <div class="form-group">
               <label>当前登录密码 <span class="label-required">*</span></label>
-              <input v-model="phoneForm.currentPassword" class="form-control input-enhanced"
-                     placeholder="请输入当前密码" required type="password"/>
+              <input v-model="phoneForm.currentPassword" class="form-control" placeholder="请输入当前密码" required type="password" />
             </div>
             <div v-if="userForm.phone && auth.currentUser?.emailVerified === 1" class="form-group">
               <label>邮箱安全验证码 <span class="label-required">*</span></label>
               <div class="input-with-button">
-                <input v-model="phoneForm.emailCode" class="form-control input-enhanced"
-                       maxlength="6" placeholder="发送至已验证邮箱的6位验证码" required type="text"/>
-                <button :disabled="phoneCodeSending || phoneCountdown > 0" class="btn btn-small"
-                        type="button" @click="sendPhoneChangeCode">
+                <input v-model="phoneForm.emailCode" class="form-control" maxlength="6" placeholder="发送至已验证邮箱的6位验证码" required type="text" />
+                <button :disabled="phoneCodeSending || phoneCountdown > 0" class="btn btn-secondary btn-small" type="button" @click="sendPhoneChangeCode">
                   {{ phoneCountdown > 0 ? `${phoneCountdown}s` : (phoneCodeSending ? '发送中' : '获取验证码') }}
                 </button>
               </div>
             </div>
             <div class="form-group">
               <label>新手机号 <span class="label-required">*</span></label>
-              <input v-model="phoneForm.phone" class="form-control input-enhanced"
-                     maxlength="20" placeholder="请输入11位有效手机号" required type="text"/>
+              <input v-model="phoneForm.phone" class="form-control" maxlength="20" placeholder="请输入11位有效手机号" required type="text" />
             </div>
             <p class="field-hint" style="margin-bottom:14px;">
-              注意：系统当前未接入短信服务，绑定后手机号可用于账号登录，验证状态标注为「未短信验证」。
+              系统当前未接入短信服务，绑定后手机号可用于账号登录，验证状态标注为「未短信验证」。
             </p>
-            <button class="btn btn-shimmer" type="submit" style="width:100%;">确认保存</button>
+            <button class="btn" type="submit" style="width:100%;">确认保存</button>
           </form>
         </div>
       </div>
     </div>
 
-    <SiteFooter/>
+    <SiteFooter />
   </div>
 </template>
 
 <script setup>
 import {computed, onMounted, reactive, ref} from 'vue'
 import {useRouter} from 'vue-router'
+import {CheckCircle2, Lock, Mail, Phone, ShieldCheck, Upload, X} from 'lucide-vue-next'
 import SiteHeader from '@/components/SiteHeader.vue'
 import SiteFooter from '@/components/SiteFooter.vue'
 import ModalMessage from '@/components/ModalMessage.vue'
@@ -294,63 +287,35 @@ const modalRef = ref(null)
 const avatarInputRef = ref(null)
 
 const avatarPreview = ref('')
-const userForm = reactive({
-  nickname: '',
-  gender: 0,
-  birthday: '',
-  phone: '',
-  remark: ''
-})
-
-const verifyForm = reactive({
-  realName: '',
-  idCard: ''
-})
-
-const usernameForm = reactive({
-  newUsername: ''
-})
-
-const pwdForm = reactive({
-  oldPassword: '',
-  newPassword: '',
-  confirmPassword: ''
-})
+const userForm = reactive({ nickname: '', gender: 0, birthday: '', phone: '', remark: '' })
+const verifyForm = reactive({ realName: '', idCard: '' })
+const usernameForm = reactive({ newUsername: '' })
+const pwdForm = reactive({ oldPassword: '', newPassword: '', confirmPassword: '' })
 
 const showEmailModal = ref(false)
 const emailCodeSending = ref(false)
 const emailCountdown = ref(0)
 let emailTimer = null
-const emailBindForm = reactive({
-  currentPassword: '',
-  email: '',
-  emailCode: ''
-})
+const emailBindForm = reactive({ currentPassword: '', email: '', emailCode: '' })
 
 const showPhoneModal = ref(false)
 const phoneCodeSending = ref(false)
 const phoneCountdown = ref(0)
 let phoneTimer = null
-const phoneForm = reactive({
-  currentPassword: '',
-  emailCode: '',
-  phone: ''
-})
+const phoneForm = reactive({ currentPassword: '', emailCode: '', phone: '' })
 
 const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000
 
 const canChangeUsername = computed(() => {
   const last = auth.currentUser?.lastUsernameChangeTime
   if (!last) return true
-  const elapsed = Date.now() - new Date(last).getTime()
-  return elapsed >= ONE_YEAR_MS
+  return (Date.now() - new Date(last).getTime()) >= ONE_YEAR_MS
 })
 
 const nextChangeDate = computed(() => {
   const last = auth.currentUser?.lastUsernameChangeTime
   if (!last) return ''
-  const next = new Date(new Date(last).getTime() + ONE_YEAR_MS)
-  return next.toLocaleDateString('zh-CN')
+  return new Date(new Date(last).getTime() + ONE_YEAR_MS).toLocaleDateString('zh-CN')
 })
 
 const usernameCooldownDays = computed(() => {
@@ -370,8 +335,6 @@ function maskIdCard(idCard) {
   return idCard.substring(0, 3) + '***********' + idCard.substring(14)
 }
 
-// ── Avatar ──────────────────────────────────────────────────
-
 function triggerAvatarUpload() {
   avatarInputRef.value?.click()
 }
@@ -380,15 +343,12 @@ async function handleAvatarChange(event) {
   const target = event.target
   const file = target.files?.[0]
   if (!file) return
-
   if (!file.type.startsWith('image/')) {
     showAlert('请选择图片文件', 'error')
     return
   }
-
   const formData = new FormData()
   formData.append('file', file)
-
   try {
     const response = await api.post(`/users/${auth.currentUser.id}/avatar`, formData, {
       headers: {'Content-Type': 'multipart/form-data'}
@@ -405,8 +365,6 @@ async function handleAvatarChange(event) {
     target.value = ''
   }
 }
-
-// ── Profile ─────────────────────────────────────────────────
 
 function loadProfile() {
   const u = auth.currentUser
@@ -577,8 +535,6 @@ function startLocalCountdown(refCounter, seconds, saveTimer, oldTimer) {
   saveTimer(t)
 }
 
-// ── Username ─────────────────────────────────────────────────
-
 async function saveUsername() {
   const name = usernameForm.newUsername.trim()
   if (!name) {
@@ -590,9 +546,7 @@ async function saveUsername() {
     return
   }
   try {
-    const response = await api.put(`/users/${auth.currentUser.id}/username`, {
-      username: name
-    })
+    const response = await api.put(`/users/${auth.currentUser.id}/username`, { username: name })
     if (auth.currentUser) {
       auth.currentUser.username = name
       auth.currentUser.lastUsernameChangeTime = response.data.lastUsernameChangeTime
@@ -607,8 +561,6 @@ async function saveUsername() {
     showAlert(error.response?.data?.error || '修改失败', 'error')
   }
 }
-
-// ── Real-name verification ───────────────────────────────────
 
 async function submitVerify() {
   if (!verifyForm.realName.trim() || !verifyForm.idCard.trim()) {
@@ -659,13 +611,6 @@ onMounted(() => {
   align-items: start;
 }
 
-@media (max-width: 768px) {
-  .settings-layout {
-    grid-template-columns: 1fr;
-  }
-}
-
-/* Avatar */
 .card-avatar-section {
   text-align: center;
 }
@@ -678,10 +623,10 @@ onMounted(() => {
 }
 
 .avatar-preview {
-  width: 120px;
-  height: 120px;
+  width: 96px;
+  height: 96px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #4361ee, #7209b7);
+  background: var(--primary-color);
   background-size: cover;
   background-position: center;
   display: flex;
@@ -689,107 +634,72 @@ onMounted(() => {
   justify-content: center;
   cursor: pointer;
   position: relative;
-  transition: all 0.3s ease;
-  box-shadow: 0 6px 24px rgba(67, 97, 238, 0.25);
-}
-
-.avatar-preview:hover {
-  transform: scale(1.05);
+  overflow: hidden;
 }
 
 .avatar-initial {
-  font-size: 2.8rem;
+  font-size: 2.2rem;
   font-weight: 700;
-  color: white;
+  color: #FFFFFF;
 }
 
 .avatar-overlay {
   position: absolute;
   inset: 0;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.35);
+  background: rgba(15, 23, 42, 0.45);
+  color: #FFFFFF;
   display: flex;
   align-items: center;
   justify-content: center;
   opacity: 0;
-  transition: opacity 0.3s ease;
-}
-
-.avatar-overlay span {
-  font-size: 1.5rem;
+  transition: opacity 0.2s ease;
 }
 
 .avatar-preview:hover .avatar-overlay {
   opacity: 1;
 }
 
-.avatar-hint {
-  font-size: 0.8rem;
-  color: #94a3b8;
-  margin: 0;
-}
-
-/* Form */
-.form-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-}
-
-@media (max-width: 480px) {
-  .form-row {
-    grid-template-columns: 1fr;
-  }
-}
-
-.form-group {
-  margin-bottom: 16px;
-}
-
-.form-group label {
-  display: block;
-  font-size: 0.85rem;
-  font-weight: 600;
-  margin-bottom: 6px;
-  color: var(--dark-color);
-}
-
-.label-required {
-  color: #e53e3e;
-  margin-left: 2px;
-}
-
-/* Verify */
-.verify-notice {
-  background: #fffbeb;
-  border: 1px solid #fde68a;
-  border-radius: 12px;
-  padding: 14px;
-  margin-bottom: 16px;
+.card-title-icon {
   display: flex;
-  gap: 10px;
-  font-size: 0.82rem;
-  color: #92400e;
-  line-height: 1.5;
+  align-items: center;
+  gap: 8px;
 }
 
-.verify-notice strong {
+.verified-box {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  background: var(--success-soft);
+  border-radius: var(--border-radius);
+}
+
+.verified-box strong {
   display: block;
-  margin-bottom: 4px;
-  color: #78350f;
+  color: var(--success-color);
+  font-size: 0.9rem;
 }
 
-.verify-notice .notice-icon {
-  font-size: 22px;
-  flex-shrink: 0;
-  margin-top: 2px;
+.verified-box p {
+  margin: 2px 0 0;
+  font-size: 0.78rem;
+  color: var(--ink-secondary);
 }
 
-.verify-hint {
-  font-size: 0.75rem;
-  color: #94a3b8;
-  margin-top: 4px;
+.verify-notice {
+  background: var(--warning-soft);
+  border: 1px solid #FDE68A;
+  border-radius: var(--border-radius-sm);
+  padding: 12px;
+  margin-bottom: 14px;
+  display: flex;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: #92400E;
 }
+
+.verify-notice strong { display: block; margin-bottom: 2px; }
+.verify-notice p { margin: 0; }
 
 .input-with-button {
   display: flex;
@@ -798,29 +708,22 @@ onMounted(() => {
 
 .input-with-button input {
   flex: 1;
-}
-
-.input-with-button input:disabled {
-  background: #f1f5f9;
-  color: #94a3b8;
-  cursor: not-allowed;
-}
-
-.input-with-button .btn-small {
-  padding: 8px 16px;
-  font-size: 0.85rem;
-  white-space: nowrap;
-  flex-shrink: 0;
+  min-width: 0;
 }
 
 .field-hint {
-  font-size: 0.75rem;
-  color: #94a3b8;
-  margin-top: 6px;
-  line-height: 1.5;
+  font-size: 0.74rem;
+  color: var(--gray-light);
+  margin: 5px 0 0;
 }
 
 .field-hint strong {
-  color: #e53e3e;
+  color: var(--danger-color);
+}
+
+@media (max-width: 900px) {
+  .settings-layout {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

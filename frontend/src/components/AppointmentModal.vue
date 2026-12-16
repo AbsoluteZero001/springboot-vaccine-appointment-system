@@ -3,88 +3,114 @@
     <div class="modal-enhanced">
       <div class="modal-header">
         <div class="modal-header-left">
-          <span class="modal-header-icon">📋</span>
-          <h3>预约接种</h3>
+          <span class="modal-header-icon"><Calendar :size="17" /></span>
+          <h3>在线预约接种</h3>
         </div>
-        <button class="modal-close" @click="closeModal" title="关闭">✕</button>
+        <button class="modal-close" type="button" @click="closeModal" title="关闭">
+          <X :size="16" />
+        </button>
       </div>
+
       <div class="modal-body">
-        <div class="modal-vaccine-summary">
-          <div class="summary-header">
-            <MedicalIllustration type="vaccine" size="sm" width="40px"/>
-            <div>
-              <div class="summary-vaccine-name">{{ vaccine?.name }}</div>
-              <div class="summary-vaccine-brand">{{ vaccine?.brand || '品牌未指定' }}</div>
-            </div>
+        <!-- Selected Vaccine Summary Bar -->
+        <div class="vaccine-summary-strip">
+          <div class="summary-main">
+            <strong>{{ vaccine?.name }}</strong>
+            <span>{{ [vaccine?.brand, vaccine?.dosage, vaccine?.dosesRequired ? `共 ${vaccine.dosesRequired} 剂` : ''].filter(Boolean).join(' · ') }}</span>
           </div>
-          <div class="summary-grid">
-            <div class="summary-item">
-              <span class="summary-label">剂量规格</span>
-              <span class="summary-value">{{ vaccine?.dosage || '—' }}</span>
-            </div>
-            <div class="summary-item">
-              <span class="summary-label">价格</span>
-              <span class="summary-value price-highlight">{{
-                  vaccine?.price != null ? '¥' + Number(vaccine.price).toFixed(0) : '免费'
-                }}</span>
-            </div>
-            <div class="summary-item">
-              <span class="summary-label">需接种剂次</span>
-              <span class="summary-value">{{ vaccine?.dosesRequired || '—' }} 剂</span>
-            </div>
-            <div class="summary-item">
-              <span class="summary-label">适用人群</span>
-              <span class="summary-value">{{ vaccine?.ageRange || '—' }}</span>
-            </div>
-            <div class="summary-item">
-              <span class="summary-label">接种工艺</span>
-              <span class="summary-value">{{ vaccine?.technique || '—' }}</span>
-            </div>
+          <div class="summary-price" :class="{ free: isFree }">
+            {{ isFree ? '免费' : `¥${Number(vaccine.price).toFixed(0)}` }}
           </div>
         </div>
 
         <div v-if="vaccine?.scheduleInfo" class="schedule-notice">
-          <span class="notice-icon">🕐</span>
+          <Clock :size="16" class="notice-icon" />
           <span>{{ vaccine.scheduleInfo }}</span>
         </div>
 
         <form @submit.prevent="submitBooking">
-          <div class="form-group">
-            <label>
-              <span class="label-icon">👤</span> 预约对象
-            </label>
-            <select v-model="selectedFamilyMemberId" class="form-control input-enhanced">
-              <option :value="null">本人</option>
-              <option v-for="m in familyMembers" :key="m.id" :value="m.id">
-                {{ m.name }}（家属）
-              </option>
-            </select>
+          <!-- Step 1: Recipient Selector Cards -->
+          <div class="step-block">
+            <label class="step-label">1. 选择接种对象</label>
+            <div class="recipient-grid">
+              <button
+                type="button"
+                :class="['recipient-card', { active: selectedFamilyMemberId === null }]"
+                @click="selectedFamilyMemberId = null"
+              >
+                <strong>本人 ({{ selfName }})</strong>
+                <span>{{ maskedSelfId }}</span>
+              </button>
+              <button
+                v-for="m in familyMembers"
+                :key="m.id"
+                type="button"
+                :class="['recipient-card', { active: selectedFamilyMemberId === m.id }]"
+                @click="selectedFamilyMemberId = m.id"
+              >
+                <strong>{{ m.name }}（{{ m.relationship || '家属' }}）</strong>
+                <span>{{ maskId(m.idCard) }}</span>
+              </button>
+            </div>
           </div>
-          <div class="form-group">
-            <label>
-              <span class="label-icon">📅</span> 选择预约日期
-            </label>
-            <input v-model="selectedDate" :min="today" class="form-control input-enhanced" type="date"
-                   @change="updateTimeSlots"/>
+
+          <!-- Step 2: Quick Date Strip + Full Date Picker -->
+          <div class="step-block">
+            <div class="step-header-row">
+              <label class="step-label" style="margin-bottom:0;">2. 选择预约日期</label>
+              <label class="custom-date-trigger">
+                <span>其他日期</span>
+                <input
+                  v-model="selectedDate"
+                  :min="today"
+                  type="date"
+                  class="hidden-date-input"
+                  @change="updateTimeSlots"
+                />
+              </label>
+            </div>
+            <div class="date-strip">
+              <button
+                v-for="d in quickDates"
+                :key="d.value"
+                type="button"
+                :disabled="d.isSunday"
+                :class="['date-chip', { active: selectedDate === d.value, disabled: d.isSunday }]"
+                @click="selectQuickDate(d.value)"
+              >
+                <span class="date-weekday">{{ d.weekday }}</span>
+                <strong class="date-short">{{ d.short }}</strong>
+              </button>
+            </div>
           </div>
-          <div class="form-group">
-            <label>
-              <span class="label-icon">⏰</span> 选择预约时段
-            </label>
-            <select v-model="selectedTime" class="form-control input-enhanced">
-              <option value="">请先选择日期</option>
-              <option v-for="slot in timeSlots" :key="slot.value" :disabled="!slot.value" :value="slot.value">
+
+          <!-- Step 3: Interactive Time Slot Grid -->
+          <div class="step-block">
+            <label class="step-label">3. 选择接种时段</label>
+            <div v-if="!selectedDate" class="slots-empty">请先在上方选择预约日期</div>
+            <div v-else-if="isSelectedSunday" class="slots-empty sunday">周日门诊休息，请选择周一至周六的日期</div>
+            <div v-else class="slots-grid">
+              <button
+                v-for="slot in timeSlots"
+                :key="slot.value"
+                type="button"
+                :disabled="!slot.value"
+                :class="['slot-chip', { active: selectedTime === slot.value }]"
+                @click="selectedTime = slot.value"
+              >
                 {{ slot.text }}
-              </option>
-            </select>
+              </button>
+            </div>
           </div>
+
           <div v-if="selectedDate && selectedTime" class="booking-confirm-info">
-            <span class="confirm-icon">✅</span>
-            您选择的接种时间为：<strong>{{ selectedDate }} {{ selectedTime }}</strong>
+            <CheckCircle2 :size="16" class="confirm-icon" />
+            <span>已选：{{ recipientLabel }} · {{ selectedDate }} {{ selectedTime }}</span>
           </div>
-          <button class="btn btn-shimmer" type="submit" :disabled="!selectedDate || !selectedTime">
-            <span v-if="!selectedDate || !selectedTime">请完善预约信息</span>
-            <span v-else>确认预约</span>
+
+          <button class="btn submit-booking-btn" type="submit" :disabled="!selectedDate || !selectedTime">
+            <span>{{ !selectedDate || !selectedTime ? '请先选择日期与时段' : '确认预约并锁定号源' }}</span>
+            <ArrowRight v-if="selectedDate && selectedTime" :size="16" />
           </button>
         </form>
       </div>
@@ -93,23 +119,66 @@
 </template>
 
 <script setup>
-import {ref} from 'vue'
-import MedicalIllustration from './MedicalIllustration.vue'
+import {computed, ref, watch} from 'vue'
+import {ArrowRight, Calendar, CheckCircle2, Clock, X} from 'lucide-vue-next'
+import {useAuthStore} from '@/stores/auth'
 
 const props = defineProps({
   visible: { type: Boolean, required: true },
-  vaccine: {type: Object, default: null},
-  familyMembers: {type: Array, default: () => []}
+  vaccine: { type: Object, default: null },
+  familyMembers: { type: Array, default: () => [] }
 })
 
 const emit = defineEmits(['close', 'booked'])
+const auth = useAuthStore()
 
 const today = new Date().toISOString().split('T')[0]
 const selectedDate = ref('')
 const selectedTime = ref('')
 const selectedFamilyMemberId = ref(null)
-
 const timeSlots = ref([])
+
+const isFree = computed(() => props.vaccine?.price == null || Number(props.vaccine.price) === 0)
+const selfName = computed(() => auth.currentUser?.realName || auth.currentUser?.nickname || auth.currentUser?.username || '本人')
+const maskedSelfId = computed(() => maskId(auth.currentUser?.idCard))
+const isSelectedSunday = computed(() => {
+  if (!selectedDate.value) return false
+  return new Date(selectedDate.value).getDay() === 0
+})
+
+const recipientLabel = computed(() => {
+  if (selectedFamilyMemberId.value === null) return `本人 (${selfName.value})`
+  const found = props.familyMembers.find(m => m.id === selectedFamilyMemberId.value)
+  return found ? `${found.name}（${found.relationship || '家属'}）` : '家属'
+})
+
+const quickDates = computed(() => {
+  const days = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+  const list = []
+  for (let offset = 1; offset <= 4; offset++) {
+    const dt = new Date()
+    dt.setDate(dt.getDate() + offset)
+    const iso = dt.toISOString().split('T')[0]
+    const dayIdx = dt.getDay()
+    list.push({
+      value: iso,
+      weekday: dayIdx === 6 ? '周六(上午)' : days[dayIdx],
+      short: iso.slice(5),
+      isSunday: dayIdx === 0
+    })
+  }
+  return list
+})
+
+function maskId(c) {
+  if (!c || c.length < 8) return '已实名建档'
+  return c.substring(0, 3) + '***********' + c.substring(c.length - 4)
+}
+
+function selectQuickDate(iso) {
+  selectedDate.value = iso
+  updateTimeSlots()
+}
 
 function closeModal() {
   selectedDate.value = ''
@@ -120,6 +189,7 @@ function closeModal() {
 }
 
 function updateTimeSlots() {
+  selectedTime.value = ''
   const dateVal = selectedDate.value
   if (!dateVal) {
     timeSlots.value = []
@@ -130,7 +200,7 @@ function updateTimeSlots() {
   const day = date.getDay()
 
   if (day === 0) {
-    timeSlots.value = [{ text: '周日休息，请选择工作日', value: '' }]
+    timeSlots.value = []
   } else if (day === 6) {
     timeSlots.value = [
       { text: '08:00 - 08:30', value: '08:00' },
@@ -159,9 +229,21 @@ function updateTimeSlots() {
   }
 }
 
+watch(
+  () => props.visible,
+  (open) => {
+    if (open && !selectedDate.value) {
+      const firstOpen = quickDates.value.find(d => !d.isSunday)
+      if (firstOpen) {
+        selectedDate.value = firstOpen.value
+        updateTimeSlots()
+      }
+    }
+  }
+)
+
 function submitBooking() {
   if (!selectedDate.value || !selectedTime.value) return
-
   const date = new Date(selectedDate.value)
   if (date.getDay() === 0) return
 
@@ -171,217 +253,257 @@ function submitBooking() {
 </script>
 
 <style scoped>
-.modal-enhanced {
-  background: white;
-  border-radius: 20px;
-  width: 540px;
-  max-width: 94vw;
-  max-height: 90vh;
-  overflow-y: auto;
-  box-shadow: 0 25px 80px rgba(0, 0, 0, 0.25);
-  animation: modalSlideUp 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-
-.modal-header {
-  background: linear-gradient(135deg, var(--primary-color), var(--secondary-color));
-  padding: 20px 28px;
-  color: white;
+.vaccine-summary-strip {
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-tint);
+  border-radius: var(--border-radius);
+  padding: 14px 16px;
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  align-items: center;
-  position: relative;
-  overflow: hidden;
-}
-
-.modal-header::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(circle at 70% 50%, rgba(76, 201, 240, 0.2) 0%, transparent 60%);
-  pointer-events: none;
-}
-
-.modal-header-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.modal-header-icon {
-  font-size: 22px;
-}
-
-.modal-header h3 {
-  font-size: 1.15rem;
-  font-weight: 700;
-  margin: 0;
-  color: white;
-  position: relative;
-  z-index: 1;
-}
-
-.modal-close {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  border: none;
-  background: rgba(255, 255, 255, 0.15);
-  color: white;
-  font-size: 16px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.25s ease;
-  position: relative;
-  z-index: 1;
-}
-
-.modal-close:hover {
-  background: rgba(255, 255, 255, 0.3);
-  transform: rotate(90deg);
-}
-
-.modal-body {
-  padding: 24px 28px;
-}
-
-.modal-vaccine-summary {
-  background: linear-gradient(135deg, #f8fafc, #f1f5f9);
-  border-radius: 14px;
-  padding: 18px 20px;
-  margin-bottom: 20px;
-  border: 1px solid #e2e8f0;
-}
-
-.summary-header {
-  display: flex;
-  align-items: center;
   gap: 12px;
   margin-bottom: 14px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid #e2e8f0;
 }
 
-.summary-vaccine-name {
+.summary-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.summary-main strong {
+  font-size: 0.94rem;
   font-weight: 700;
   color: var(--dark-color);
-  font-size: 1rem;
 }
 
-.summary-vaccine-brand {
-  font-size: 0.8rem;
-  color: var(--gray-light);
-  margin-top: 2px;
+.summary-main span {
+  font-size: 0.78rem;
+  color: var(--primary-dark);
 }
 
-.summary-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px 20px;
+.summary-price {
+  font-size: 1.2rem;
+  font-weight: 800;
+  color: var(--primary-color);
+  flex-shrink: 0;
 }
 
-.summary-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 0.84rem;
-}
-
-.summary-label {
-  color: var(--gray-light);
-}
-
-.summary-value {
-  font-weight: 600;
-  color: var(--dark-color);
-}
-
-.price-highlight {
-  color: #dc2626 !important;
-  font-size: 1.05rem;
+.summary-price.free {
+  color: var(--success-color);
 }
 
 .schedule-notice {
-  background: #fffbeb;
-  border: 1px solid #fde68a;
-  border-radius: 10px;
-  padding: 12px 16px;
-  margin-bottom: 20px;
+  background: var(--warning-soft);
+  border: 1px solid #FDE68A;
+  border-radius: var(--border-radius-sm);
+  padding: 10px 12px;
+  margin-bottom: 16px;
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  font-size: 0.85rem;
-  color: #92400e;
-  line-height: 1.5;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: #92400E;
 }
 
 .notice-icon {
-  font-size: 18px;
   flex-shrink: 0;
-  margin-top: 1px;
+  margin-top: 2px;
 }
 
-.form-group label {
-  font-size: 0.9rem;
-  font-weight: 600;
+.step-block {
+  margin-bottom: 16px;
+}
+
+.step-label {
+  display: block;
+  font-size: 0.84rem;
+  font-weight: 700;
   color: var(--dark-color);
-  display: flex;
-  align-items: center;
-  gap: 6px;
   margin-bottom: 8px;
 }
 
-.label-icon {
-  font-size: 16px;
+.step-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
 }
 
-.form-group .form-control {
-  padding: 12px 16px;
-  font-size: 15px;
+.custom-date-trigger {
+  position: relative;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--primary-color);
+  cursor: pointer;
+}
+
+.hidden-date-input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.recipient-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.recipient-card {
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: var(--border-radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-page);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: inherit;
+  transition: var(--transition-fast);
+}
+
+.recipient-card strong {
+  font-size: 0.84rem;
+  color: var(--dark-color);
+}
+
+.recipient-card span {
+  font-size: 0.72rem;
+  color: var(--gray-light);
+}
+
+.recipient-card.active {
+  background: var(--primary-soft);
+  border-color: var(--primary-color);
+  box-shadow: inset 0 0 0 1px var(--primary-color);
+}
+
+.recipient-card.active strong,
+.recipient-card.active span {
+  color: var(--primary-dark);
+}
+
+.date-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.date-chip {
+  padding: 9px 6px;
+  border-radius: var(--border-radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-page);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: var(--transition-fast);
+}
+
+.date-weekday {
+  font-size: 0.72rem;
+  color: var(--gray-light);
+}
+
+.date-short {
+  font-size: 0.84rem;
+  color: var(--dark-color);
+}
+
+.date-chip.active {
+  background: var(--primary-color);
+  border-color: var(--primary-color);
+}
+
+.date-chip.active .date-weekday,
+.date-chip.active .date-short {
+  color: #FFFFFF;
+}
+
+.date-chip.disabled {
+  background: var(--bg-subtle);
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.slots-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.slot-chip {
+  padding: 8px 6px;
+  border-radius: var(--border-radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-page);
+  color: var(--ink-secondary);
+  font-size: 0.76rem;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: var(--transition-fast);
+}
+
+.slot-chip:hover:not(:disabled) {
+  border-color: var(--primary-tint);
+  color: var(--primary-color);
+}
+
+.slot-chip.active {
+  background: var(--primary-color);
+  border-color: var(--primary-color);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+.slots-empty {
+  padding: 18px;
+  text-align: center;
+  border-radius: var(--border-radius-sm);
+  background: var(--bg-page);
+  color: var(--gray-light);
+  font-size: 0.82rem;
+}
+
+.slots-empty.sunday {
+  background: var(--warning-soft);
+  color: #92400E;
 }
 
 .booking-confirm-info {
-  background: #f0fdf4;
-  border: 1px solid #bbf7d0;
-  border-radius: 10px;
-  padding: 12px 16px;
-  font-size: 0.88rem;
-  color: #166534;
-  margin-bottom: 16px;
+  background: var(--success-soft);
+  border: 1px solid #BBF7D0;
+  border-radius: var(--border-radius-sm);
+  padding: 10px 12px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--success-color);
+  margin-bottom: 14px;
   display: flex;
   align-items: center;
   gap: 8px;
-  animation: slide-up 0.3s ease-out;
 }
 
-.confirm-icon {
-  font-size: 18px;
-}
-
-.modal-body .btn {
+.submit-booking-btn {
   width: 100%;
-  padding: 14px;
-  font-size: 15px;
-  margin-top: 4px;
+  height: 44px;
 }
 
-.modal-body .btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.modal-body .btn:disabled:hover {
-  transform: none;
-}
-
-@media (max-width: 480px) {
-  .modal-body {
-    padding: 18px 20px;
+@media (max-width: 520px) {
+  .recipient-grid {
+    grid-template-columns: 1fr;
   }
 
-  .summary-grid {
-    grid-template-columns: 1fr;
+  .slots-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>

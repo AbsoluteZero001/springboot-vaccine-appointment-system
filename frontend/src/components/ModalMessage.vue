@@ -2,7 +2,10 @@
   <Teleport to="body">
     <div v-if="visible" class="modal-msg-overlay" @click.self="dismiss">
       <div :class="['modal-msg', type]">
-        <div class="modal-msg-icon">{{ type === 'success' ? '✅' : '❌' }}</div>
+        <div class="modal-msg-icon-wrap">
+          <CheckCircle2 v-if="type === 'success'" :size="30" />
+          <XCircle v-else :size="30" />
+        </div>
         <p class="modal-msg-text">{{ message }}</p>
         <button class="modal-msg-close" @click="dismiss">知道了</button>
       </div>
@@ -12,6 +15,7 @@
 
 <script setup>
 import {ref} from 'vue'
+import {CheckCircle2, XCircle} from 'lucide-vue-next'
 
 const visible = ref(false)
 const message = ref('')
@@ -40,86 +44,84 @@ defineExpose({showModal})
 .modal-msg-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.45);
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(3px);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 9999;
-  animation: fadeIn 0.2s ease;
 }
 
 .modal-msg {
-  background: white;
+  background: var(--bg-card);
   border-radius: 16px;
-  padding: 32px 36px;
+  border: 1px solid var(--border-color);
+  padding: 28px 32px;
   text-align: center;
   max-width: 380px;
   width: 90%;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.2);
-  animation: scaleIn 0.25s ease;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.18);
+  animation: scaleIn 0.18s ease-out;
 }
 
-.modal-msg-icon {
-  font-size: 48px;
-  margin-bottom: 12px;
+.modal-msg-icon-wrap {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  margin: 0 auto 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.success .modal-msg-icon-wrap {
+  background: var(--success-soft);
+  color: var(--success-color);
+}
+
+.error .modal-msg-icon-wrap {
+  background: var(--danger-soft);
+  color: var(--danger-color);
 }
 
 .modal-msg-text {
-  font-size: 1.05rem;
+  font-size: 0.98rem;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--dark-color);
   margin: 0 0 20px;
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
 .modal-msg-close {
-  padding: 10px 36px;
-  border-radius: 50px;
+  padding: 9px 28px;
+  border-radius: 8px;
   border: none;
   cursor: pointer;
-  font-size: 0.9rem;
+  font-size: 0.88rem;
   font-weight: 600;
-  transition: all 0.2s ease;
+  transition: var(--transition-fast);
   font-family: inherit;
+  color: #FFFFFF;
 }
 
 .success .modal-msg-close {
-  background: linear-gradient(135deg, #16a34a, #22c55e);
-  color: white;
+  background: var(--primary-color);
 }
 
 .success .modal-msg-close:hover {
-  background: linear-gradient(135deg, #15803d, #16a34a);
-  transform: translateY(-1px);
+  background: var(--primary-dark);
 }
 
 .error .modal-msg-close {
-  background: linear-gradient(135deg, #dc2626, #ef4444);
-  color: white;
+  background: var(--danger-color);
 }
 
 .error .modal-msg-close:hover {
-  background: linear-gradient(135deg, #b91c1c, #dc2626);
-  transform: translateY(-1px);
-}
-
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
+  background: #B91C1C;
 }
 
 @keyframes scaleIn {
-  from {
-    transform: scale(0.85);
-    opacity: 0;
-  }
-  to {
-    transform: scale(1);
-    opacity: 1;
-  }
+  from { transform: scale(0.92); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
 }
 </style>

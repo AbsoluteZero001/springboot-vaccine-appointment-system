@@ -4,97 +4,153 @@
 
     <main class="homepage-main">
       <div class="container">
-        <ModalMessage ref="modalRef"/>
+        <ModalMessage ref="modalRef" />
 
-        <!-- Welcome Banner -->
+        <!-- Compact Light Welcome Banner -->
         <div class="dashboard-banner-enhanced">
-          <div class="banner-bg-decoration">
-            <div class="banner-circle c1"></div>
-            <div class="banner-circle c2"></div>
-            <div class="banner-circle c3"></div>
-          </div>
           <div class="banner-content">
             <div class="banner-text">
               <h2>
-                <span class="banner-greeting">👋 欢迎回来，</span>
-                <span class="banner-username">{{
-                    auth.currentUser?.nickname || auth.currentUser?.username || '用户'
-                  }}</span>
+                <span>欢迎回来，{{ auth.currentUser?.nickname || auth.currentUser?.username || '用户' }}</span>
+                <span v-if="auth.currentUser?.isVerified === 1" class="verify-pill verified">
+                  <CheckCircle2 :size="13" /> 已实名认证
+                </span>
+                <button
+                  v-else
+                  type="button"
+                  class="verify-pill unverified"
+                  @click="showVerifyModal = true"
+                >
+                  <ShieldCheck :size="13" /> 待实名认证（点击认证）
+                </button>
               </h2>
               <p class="banner-subtitle">
-                <span class="banner-date">📅 {{ today }}</span>
-                <span class="banner-divider">|</span>
-                <span>选择疫苗，在线预约接种时间，守护健康每一天</span>
+                <Calendar :size="14" />
+                <span>{{ today }}</span>
+                <span>·</span>
+                <span>实时查看在库疫苗并预约合适接种时段</span>
               </p>
             </div>
+
             <div class="banner-stats">
               <div class="banner-stat-card">
-                <div class="banner-stat-icon vaccine-icon">
-                  <MedicalIllustration type="vaccine" size="sm" width="40px"/>
+                <div class="stat-icon-box teal">
+                  <Syringe :size="18" />
                 </div>
                 <div class="banner-stat-info">
-                  <h3 class="ticker-value">{{ allVaccines.length }}</h3>
+                  <h3>{{ allVaccines.length }}</h3>
                   <p>可用疫苗</p>
                 </div>
               </div>
               <div class="banner-stat-card">
-                <div class="banner-stat-icon category-icon">
-                  <MedicalIllustration type="capsule" size="sm" width="40px"/>
+                <div class="stat-icon-box sky">
+                  <Tag :size="18" />
                 </div>
                 <div class="banner-stat-info">
-                  <h3 class="ticker-value">{{ categories.size }}</h3>
-                  <p>疫苗种类</p>
+                  <h3>{{ categories.length }}</h3>
+                  <p>免疫分类</p>
                 </div>
               </div>
             </div>
           </div>
         </div>
 
-        <!-- Filter Bar -->
-        <div class="filter-bar-enhanced">
-          <div class="filter-tabs">
+        <!-- Compact Smart Filter Toolbar (Replaces 26-pill wall) -->
+        <div class="smart-filter-card">
+          <div class="filter-top-row">
+            <div class="search-box-clean">
+              <Search :size="16" class="search-icon" />
+              <input
+                v-model="searchKeyword"
+                placeholder="搜索疫苗名称、生产品牌或预防疾病..."
+                type="text"
+              />
+              <button v-if="searchKeyword" type="button" class="search-clear" @click="searchKeyword = ''">
+                <X :size="13" />
+              </button>
+            </div>
+
+            <div class="filter-right-controls">
+              <button
+                type="button"
+                :class="['stock-toggle-btn', { active: inStockOnly }]"
+                @click="inStockOnly = !inStockOnly"
+              >
+                <Check v-if="inStockOnly" :size="14" />
+                <span>仅看有货疫苗</span>
+              </button>
+
+              <div class="sort-select-wrap">
+                <SlidersHorizontal :size="14" class="sort-icon" />
+                <select v-model="sortBy" class="sort-select" aria-label="排序方式">
+                  <option value="default">默认排序</option>
+                  <option value="price-asc">价格由低到高</option>
+                  <option value="price-desc">价格由高到低</option>
+                  <option value="stock-desc">库存充足优先</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="filter-bottom-row">
+            <div class="category-pills-row">
+              <button
+                type="button"
+                :class="['cat-pill', { active: activeCategory === 'all' }]"
+                @click="filterByCategory('all')"
+              >
+                全部疫苗
+              </button>
+              <button
+                v-for="cat in visibleCategories"
+                :key="cat"
+                type="button"
+                :class="['cat-pill', { active: activeCategory === cat }]"
+                @click="filterByCategory(cat)"
+              >
+                {{ cat }}
+              </button>
+            </div>
+
+            <div v-if="extraCategories.length > 0" class="more-cat-wrap">
+              <button
+                type="button"
+                :class="['more-cat-btn', { active: showMoreCategories || isExtraCategoryActive }]"
+                @click="showMoreCategories = !showMoreCategories"
+              >
+                <span>{{ isExtraCategoryActive ? activeCategory : `更多分类 (${extraCategories.length})` }}</span>
+                <ChevronDown :size="14" :class="{ rotated: showMoreCategories }" />
+              </button>
+            </div>
+          </div>
+
+          <div v-if="showMoreCategories && extraCategories.length > 0" class="extra-categories-drawer">
             <button
-                :class="['filter-tab-enhanced', { active: activeCategory === 'all' }]"
-              @click="filterByCategory('all')"
-            >
-              <span class="filter-tab-icon">🏥</span>
-              全部疫苗
-            </button>
-            <button
-              v-for="cat in categories"
+              v-for="cat in extraCategories"
               :key="cat"
-              :class="['filter-tab-enhanced', { active: activeCategory === cat }]"
-              @click="filterByCategory(cat)"
+              type="button"
+              :class="['cat-pill', { active: activeCategory === cat }]"
+              @click="selectExtraCategory(cat)"
             >
-              <span class="filter-tab-icon">{{ getCategoryIcon(cat) }}</span>
               {{ cat }}
             </button>
-          </div>
-          <div class="search-box-enhanced">
-            <span class="search-icon">🔍</span>
-            <input v-model="searchKeyword" placeholder="搜索疫苗名称、品牌或疾病..." type="text"
-                   @input="filterVaccines"/>
-            <button v-if="searchKeyword" class="search-clear" @click="searchKeyword = ''">✕</button>
           </div>
         </div>
 
         <!-- Skeleton Loading -->
         <div v-if="isLoading" class="vaccine-grid-modern">
-          <div v-for="i in 6" :key="'sk-'+i" class="skeleton-card" :style="{ animationDelay: `${i * 0.08}s` }">
+          <div v-for="i in 6" :key="'sk-' + i" class="skeleton-card">
             <div class="skeleton-card-header">
               <div class="skeleton skeleton-badge"></div>
-              <div class="skeleton skeleton-badge" style="width:50px"></div>
+              <div class="skeleton skeleton-badge" style="width:76px"></div>
             </div>
-            <div class="skeleton-card-body">
-              <div class="skeleton skeleton-title"></div>
-              <div class="skeleton skeleton-subtitle"></div>
-              <div class="skeleton-specs">
-                <div class="skeleton skeleton-spec"></div>
-                <div class="skeleton skeleton-spec"></div>
-                <div class="skeleton skeleton-spec"></div>
-                <div class="skeleton skeleton-spec"></div>
-              </div>
-              <div class="skeleton skeleton-desc"></div>
+            <div class="skeleton" style="height:102px;width:100%;"></div>
+            <div class="skeleton skeleton-title"></div>
+            <div class="skeleton skeleton-subtitle"></div>
+            <div class="skeleton-specs">
+              <div class="skeleton skeleton-spec"></div>
+              <div class="skeleton skeleton-spec"></div>
+              <div class="skeleton skeleton-spec"></div>
             </div>
             <div class="skeleton-card-footer">
               <div class="skeleton skeleton-stock"></div>
@@ -106,18 +162,19 @@
         <!-- Vaccine Grid -->
         <div v-else-if="filteredVaccines.length" class="vaccine-grid-modern">
           <VaccineCard
-              v-for="(vaccine, index) in filteredVaccines"
+            v-for="(vaccine, index) in filteredVaccines"
             :key="vaccine.id"
             :vaccine="vaccine"
-              :stagger-index="index"
+            :stagger-index="index"
             @book="openBooking"
           />
         </div>
+
         <div v-else class="empty-state-enhanced">
-          <MedicalIllustration type="search" size="md" width="120px"/>
+          <MedicalIllustration type="search" size="md" width="110px" />
           <h3>未找到匹配的疫苗</h3>
-          <p>请尝试其他搜索关键词或筛选条件</p>
-          <button class="btn btn-small" @click="resetFilters">重置筛选</button>
+          <p>请尝试其他搜索关键词或重置筛选条件</p>
+          <button type="button" class="btn btn-small" @click="resetFilters">重置筛选</button>
         </div>
       </div>
     </main>
@@ -127,14 +184,16 @@
       <div class="modal-enhanced verify-modal">
         <div class="modal-header">
           <div class="modal-header-left">
-            <span class="modal-header-icon">🛡️</span>
+            <span class="modal-header-icon"><ShieldCheck :size="17" /></span>
             <h3>实名认证</h3>
           </div>
-          <button class="modal-close" @click="showVerifyModal = false" title="关闭">✕</button>
+          <button class="modal-close" type="button" @click="showVerifyModal = false" title="关闭">
+            <X :size="16" />
+          </button>
         </div>
         <div class="modal-body">
           <div class="verify-notice">
-            <span class="notice-icon">🔒</span>
+            <Lock :size="18" class="notice-icon" />
             <div>
               <strong>预约疫苗需要先完成实名认证</strong>
               <p>根据《疫苗管理法》规定，接种疫苗须实名登记。您提交的信息仅用于正规医疗机构疫苗接种登记，不会对外泄露。</p>
@@ -143,16 +202,14 @@
           <form @submit.prevent="submitVerify">
             <div class="form-group">
               <label>真实姓名 <span class="label-required">*</span></label>
-              <input v-model="verifyForm.realName" class="form-control input-enhanced" placeholder="请输入真实姓名"
-                     required type="text" maxlength="50"/>
+              <input v-model="verifyForm.realName" class="form-control" placeholder="请输入真实姓名" required type="text" maxlength="50" />
             </div>
             <div class="form-group">
               <label>身份证号码 <span class="label-required">*</span></label>
-              <input v-model="verifyForm.idCard" class="form-control input-enhanced" placeholder="请输入18位身份证号码"
-                     required type="text" maxlength="18"/>
+              <input v-model="verifyForm.idCard" class="form-control" placeholder="请输入18位身份证号码" required type="text" maxlength="18" />
               <p class="verify-hint">格式：前6位地区码 + 8位出生日期 + 3位顺序码 + 1位校验码</p>
             </div>
-            <button class="btn btn-shimmer" type="submit" style="width:100%;">提交认证</button>
+            <button class="btn" type="submit" style="width:100%;">提交认证</button>
           </form>
         </div>
       </div>
@@ -174,6 +231,19 @@
 <script setup>
 import {computed, onMounted, reactive, ref} from 'vue'
 import {useRouter} from 'vue-router'
+import {
+  Calendar,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Lock,
+  Search,
+  ShieldCheck,
+  SlidersHorizontal,
+  Syringe,
+  Tag,
+  X
+} from 'lucide-vue-next'
 import SiteHeader from '@/components/SiteHeader.vue'
 import SiteFooter from '@/components/SiteFooter.vue'
 import ModalMessage from '@/components/ModalMessage.vue'
@@ -191,11 +261,13 @@ const today = new Date().toLocaleDateString('zh-CN', {year: 'numeric', month: 'l
 const allVaccines = ref([])
 const activeCategory = ref('all')
 const searchKeyword = ref('')
+const inStockOnly = ref(false)
+const sortBy = ref('default')
+const showMoreCategories = ref(false)
 const showModal = ref(false)
 const showVerifyModal = ref(false)
 const selectedVaccine = ref(null)
 const isLoading = ref(true)
-
 const familyMembers = ref([])
 
 const verifyForm = reactive({
@@ -203,23 +275,39 @@ const verifyForm = reactive({
   idCard: ''
 })
 
+const PRIMARY_CAT_LIMIT = 7
+
 const categories = computed(() => {
-  const cats = new Set(allVaccines.value.map(v => v.category).filter(Boolean))
-  return cats
+  return [...new Set(allVaccines.value.map(v => v.category).filter(Boolean))]
 })
 
+const visibleCategories = computed(() => categories.value.slice(0, PRIMARY_CAT_LIMIT))
+const extraCategories = computed(() => categories.value.slice(PRIMARY_CAT_LIMIT))
+const isExtraCategoryActive = computed(() => extraCategories.value.includes(activeCategory.value))
+
 const filteredVaccines = computed(() => {
-  let result = allVaccines.value
+  let result = [...allVaccines.value]
   if (activeCategory.value !== 'all') {
     result = result.filter(v => v.category === activeCategory.value)
+  }
+  if (inStockOnly.value) {
+    result = result.filter(v => (v.stockQuantity || 0) > 0 && v.available !== false)
   }
   const kw = searchKeyword.value.trim().toLowerCase()
   if (kw) {
     result = result.filter(v =>
       (v.name || '').toLowerCase().includes(kw) ||
       (v.brand || '').toLowerCase().includes(kw) ||
-      (v.targetDisease || '').toLowerCase().includes(kw)
+      (v.targetDisease || '').toLowerCase().includes(kw) ||
+      (v.category || '').toLowerCase().includes(kw)
     )
+  }
+  if (sortBy.value === 'price-asc') {
+    result.sort((a, b) => Number(a.price || 0) - Number(b.price || 0))
+  } else if (sortBy.value === 'price-desc') {
+    result.sort((a, b) => Number(b.price || 0) - Number(a.price || 0))
+  } else if (sortBy.value === 'stock-desc') {
+    result.sort((a, b) => Number(b.stockQuantity || 0) - Number(a.stockQuantity || 0))
   }
   return result
 })
@@ -228,25 +316,17 @@ function filterByCategory(cat) {
   activeCategory.value = cat
 }
 
-function filterVaccines() {
-  // handled reactively via computed
+function selectExtraCategory(cat) {
+  activeCategory.value = cat
+  showMoreCategories.value = false
 }
 
 function resetFilters() {
   activeCategory.value = 'all'
   searchKeyword.value = ''
-}
-
-function getCategoryIcon(cat) {
-  const icons = {
-    '新冠疫苗': '🦠',
-    '流感疫苗': '🌡️',
-    'HPV疫苗': '🎗️',
-    '儿童疫苗': '👶',
-    '成人疫苗': '💪',
-    '老年疫苗': '🧓',
-  }
-  return icons[cat] || '💉'
+  inStockOnly.value = false
+  sortBy.value = 'default'
+  showMoreCategories.value = false
 }
 
 function showAlert(message, type = 'success') {
@@ -261,10 +341,9 @@ async function loadVaccines() {
   } catch {
     showAlert('加载疫苗数据失败', 'error')
   } finally {
-    // brief delay to show skeleton animation
     setTimeout(() => {
       isLoading.value = false
-    }, 400)
+    }, 250)
   }
 }
 
@@ -291,9 +370,8 @@ async function submitVerify() {
       auth.currentUser.isVerified = 1
       auth.currentUser.realName = verifyForm.realName.trim()
       auth.currentUser.idCard = verifyForm.idCard.trim()
-      if (response.data.gender != null) {
-        auth.currentUser.gender = response.data.gender
-      }
+      if (response.data.gender != null) auth.currentUser.gender = response.data.gender
+      if (response.data.birthday) auth.currentUser.birthday = response.data.birthday
       localStorage.setItem('user', JSON.stringify(auth.currentUser))
     }
     showAlert('实名认证成功！现在可以预约疫苗了', 'success')
@@ -307,22 +385,18 @@ async function submitVerify() {
 
 async function handleBooking(appointmentTime, familyMemberId) {
   if (!selectedVaccine.value) return
-
   const date = new Date(appointmentTime)
   if (date.getDay() === 0) {
     showAlert('周日休息，请选择工作日预约', 'error')
     return
   }
-
   try {
     const payload = {
       userId: auth.currentUser.id,
       vaccineId: selectedVaccine.value.id,
       appointmentTime
     }
-    if (familyMemberId) {
-      payload.familyMemberId = familyMemberId
-    }
+    if (familyMemberId) payload.familyMemberId = familyMemberId
     await api.post('/appointments', payload)
     showAlert('预约成功！请按时前往接种', 'success')
     showModal.value = false
@@ -337,8 +411,7 @@ async function loadFamilyMembers() {
   try {
     const res = await api.get(`/family-members/user/${auth.currentUser.id}`)
     familyMembers.value = res.data
-  } catch { /* silent */
-  }
+  } catch { /* silent */ }
 }
 
 onMounted(() => {
@@ -352,364 +425,293 @@ onMounted(() => {
 </script>
 
 <style scoped>
-/* Enhanced Dashboard Banner */
-.dashboard-banner-enhanced {
-  background: linear-gradient(135deg, #1e1b4b 0%, #312e81 30%, #4338ca 60%, #4361ee 100%);
-  border-radius: var(--border-radius-lg);
-  padding: 32px 36px;
-  margin-bottom: 28px;
-  color: white;
-  position: relative;
-  overflow: hidden;
-  box-shadow: 0 12px 40px rgba(67, 97, 238, 0.25);
-}
-
-.banner-bg-decoration {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  overflow: hidden;
-}
-
-.banner-circle {
-  position: absolute;
-  border-radius: 50%;
-  opacity: 0.08;
-  background: white;
-}
-
-.banner-circle.c1 {
-  width: 200px;
-  height: 200px;
-  top: -60px;
-  right: -40px;
-}
-
-.banner-circle.c2 {
-  width: 120px;
-  height: 120px;
-  bottom: -30px;
-  right: 30%;
-}
-
-.banner-circle.c3 {
-  width: 80px;
-  height: 80px;
-  top: 20px;
-  left: 40%;
-}
-
-.banner-content {
-  display: flex;
-  justify-content: space-between;
+.verify-pill {
+  display: inline-flex;
   align-items: center;
-  gap: 24px;
-  position: relative;
-  z-index: 1;
-  flex-wrap: wrap;
-}
-
-.banner-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.banner-greeting {
-  font-size: 1rem;
-  font-weight: 400;
-  opacity: 0.85;
-}
-
-.banner-username {
-  background: linear-gradient(135deg, #4cc9f0, #f0abfc);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  font-weight: 800;
-}
-
-.banner-text h2 {
-  font-size: 1.5rem;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.75rem;
   font-weight: 600;
-  color: white;
-  margin-bottom: 8px;
+  font-family: inherit;
 }
 
-.banner-subtitle {
-  color: rgba(255, 255, 255, 0.65);
-  font-size: 0.88rem;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+.verify-pill.verified {
+  background: var(--success-soft);
+  color: var(--success-color);
 }
 
-.banner-divider {
-  opacity: 0.3;
+.verify-pill.unverified {
+  background: var(--warning-soft);
+  color: var(--warning-color);
+  border: 1px solid #FDE68A;
+  cursor: pointer;
 }
 
-.banner-stats {
-  display: flex;
-  gap: 16px;
-  flex-shrink: 0;
-}
-
-.banner-stat-card {
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 14px;
-  padding: 14px 20px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  backdrop-filter: blur(8px);
-  transition: all 0.3s ease;
-}
-
-.banner-stat-card:hover {
-  background: rgba(255, 255, 255, 0.16);
-  transform: translateY(-2px);
-}
-
-.banner-stat-icon {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
+.stat-icon-box {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
 }
 
-.banner-stat-icon.vaccine-icon {
-  background: rgba(76, 201, 240, 0.2);
-}
+.stat-icon-box.teal { background: var(--primary-soft); color: var(--primary-color); }
+.stat-icon-box.sky { background: var(--info-soft); color: var(--info-color); }
 
-.banner-stat-icon.category-icon {
-  background: rgba(240, 171, 252, 0.2);
-}
-
-.banner-stat-info h3 {
-  font-size: 1.5rem;
-  font-weight: 800;
-  color: #4cc9f0;
-  margin: 0;
-  line-height: 1.2;
-}
-
-.banner-stat-info p {
-  font-size: 0.78rem;
-  color: rgba(255, 255, 255, 0.55);
-  margin: 0;
-}
-
-/* Enhanced Filter Bar */
-.filter-bar-enhanced {
-  display: flex;
-  gap: 14px;
-  margin-bottom: 24px;
-  align-items: center;
-  flex-wrap: wrap;
-  background: white;
+/* Smart Filter Card */
+.smart-filter-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--border-radius-lg);
   padding: 16px 20px;
-  border-radius: var(--border-radius);
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.04);
-  border: 1px solid #f1f5f9;
-}
-
-.filter-tabs {
+  margin-bottom: 22px;
+  box-shadow: var(--box-shadow-sm);
   display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  flex: 1;
+  flex-direction: column;
+  gap: 12px;
 }
 
-.filter-tab-enhanced {
-  padding: 8px 18px;
-  border-radius: 50px;
-  border: 2px solid #e2e8f0;
-  background: white;
-  cursor: pointer;
-  font-size: 0.85rem;
-  font-weight: 600;
-  color: var(--gray-color);
-  transition: all 0.25s ease;
-  font-family: inherit;
-  white-space: nowrap;
+.filter-top-row {
   display: flex;
   align-items: center;
-  gap: 5px;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
-.filter-tab-icon {
-  font-size: 15px;
-}
-
-.filter-tab-enhanced:hover {
-  border-color: var(--primary-color);
-  color: var(--primary-color);
-  background: #f8faff;
-}
-
-.filter-tab-enhanced.active {
-  background: linear-gradient(135deg, var(--primary-color), var(--secondary-color));
-  border-color: transparent;
-  color: white;
-  box-shadow: 0 4px 14px rgba(67, 97, 238, 0.3);
-  transform: translateY(-1px);
-}
-
-.search-box-enhanced {
+.search-box-clean {
   position: relative;
-  flex-shrink: 0;
+  flex: 1;
+  min-width: 260px;
+  max-width: 500px;
 }
 
-.search-box-enhanced input {
-  padding: 10px 40px 10px 40px;
-  border: 2px solid #e2e8f0;
-  border-radius: 50px;
-  font-size: 0.88rem;
-  width: 280px;
-  transition: all 0.3s ease;
-  background: #f8fafc;
-  font-family: inherit;
-  color: var(--dark-color);
-}
-
-.search-box-enhanced input:focus {
-  outline: none;
-  border-color: var(--primary-color);
-  box-shadow: 0 0 0 3px rgba(67, 97, 238, 0.08);
-  background: white;
-  width: 320px;
-}
-
-.search-box-enhanced .search-icon {
+.search-box-clean .search-icon {
   position: absolute;
-  left: 14px;
+  left: 13px;
   top: 50%;
   transform: translateY(-50%);
   color: var(--gray-light);
-  font-size: 15px;
   pointer-events: none;
+}
+
+.search-box-clean input {
+  width: 100%;
+  height: 40px;
+  padding: 0 36px 0 38px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--border-radius-sm);
+  background: var(--bg-page);
+  color: var(--dark-color);
+  font-size: 0.875rem;
+  font-family: inherit;
+  transition: var(--transition-fast);
+}
+
+.search-box-clean input:focus {
+  outline: none;
+  border-color: var(--primary-color);
+  background: var(--bg-card);
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.1);
 }
 
 .search-clear {
   position: absolute;
-  right: 12px;
+  right: 10px;
   top: 50%;
   transform: translateY(-50%);
   width: 22px;
   height: 22px;
   border-radius: 50%;
   border: none;
-  background: #e2e8f0;
-  color: var(--gray-color);
-  cursor: pointer;
-  font-size: 12px;
-  display: flex;
+  background: var(--border-color);
+  color: var(--ink-secondary);
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.2s ease;
+  cursor: pointer;
 }
 
-.search-clear:hover {
-  background: #cbd5e1;
-  color: var(--dark-color);
-}
-
-/* Empty State Enhanced */
-.empty-state-enhanced {
-  text-align: center;
-  padding: 70px 20px;
-  color: var(--gray-light);
-  background: white;
-  border-radius: var(--border-radius-lg);
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.04);
-  border: 1px solid #f1f5f9;
-}
-
-.empty-state-enhanced h3 {
-  font-size: 1.15rem;
-  color: var(--gray-color);
-  margin: 16px 0 8px;
-}
-
-.empty-state-enhanced p {
-  margin-bottom: 20px;
-  font-size: 0.9rem;
-}
-
-/* Responsive */
-.verify-notice {
-  background: #fffbeb;
-  border: 1px solid #fde68a;
-  border-radius: 12px;
-  padding: 16px;
-  margin-bottom: 20px;
+.filter-right-controls {
   display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.stock-toggle-btn {
+  height: 38px;
+  padding: 0 13px;
+  border-radius: var(--border-radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-page);
+  color: var(--ink-secondary);
+  font-size: 0.82rem;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: var(--transition-fast);
+}
+
+.stock-toggle-btn.active {
+  background: var(--primary-soft);
+  border-color: var(--primary-tint);
+  color: var(--primary-dark);
+  font-weight: 600;
+}
+
+.sort-select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.sort-icon {
+  position: absolute;
+  left: 11px;
+  color: var(--gray-light);
+  pointer-events: none;
+}
+
+.sort-select {
+  height: 38px;
+  padding: 0 14px 0 32px;
+  border-radius: var(--border-radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-page);
+  color: var(--ink-secondary);
+  font-size: 0.82rem;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.filter-bottom-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 12px;
-  font-size: 0.85rem;
-  color: #92400e;
-  line-height: 1.6;
+  flex-wrap: wrap;
+}
+
+.category-pills-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: 1;
+}
+
+.cat-pill {
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-page);
+  color: var(--ink-secondary);
+  font-size: 0.8rem;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: var(--transition-fast);
+}
+
+.cat-pill:hover {
+  border-color: var(--primary-tint);
+  color: var(--primary-color);
+}
+
+.cat-pill.active {
+  background: var(--primary-color);
+  border-color: var(--primary-color);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+.more-cat-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+  font-size: 0.8rem;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.more-cat-btn.active {
+  background: var(--primary-soft);
+  border-color: var(--primary-tint);
+  color: var(--primary-dark);
+}
+
+.more-cat-btn svg {
+  transition: transform 0.2s ease;
+}
+
+.more-cat-btn svg.rotated {
+  transform: rotate(180deg);
+}
+
+.extra-categories-drawer {
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.verify-modal {
+  max-width: 460px;
+}
+
+.verify-notice {
+  background: var(--warning-soft);
+  border: 1px solid #FDE68A;
+  border-radius: var(--border-radius-sm);
+  padding: 12px 14px;
+  margin-bottom: 18px;
+  display: flex;
+  gap: 10px;
+  font-size: 0.82rem;
+  color: #92400E;
+  line-height: 1.55;
 }
 
 .verify-notice strong {
   display: block;
-  margin-bottom: 4px;
-  color: #78350f;
+  margin-bottom: 2px;
+}
+
+.verify-notice p {
+  margin: 0;
 }
 
 .verify-notice .notice-icon {
-  font-size: 24px;
   flex-shrink: 0;
   margin-top: 2px;
 }
 
 .verify-hint {
-  font-size: 0.75rem;
-  color: #94a3b8;
-  margin-top: 4px;
+  font-size: 0.74rem;
+  color: var(--gray-light);
+  margin-top: 5px;
 }
 
-.label-required {
-  color: #e53e3e;
-  margin-left: 2px;
-}
-
-.verify-modal {
-  max-width: 480px;
-}
-
-@media (max-width: 768px) {
-  .dashboard-banner-enhanced {
-    padding: 24px 20px;
-  }
-
-  .banner-content {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
-  .banner-stats {
-    width: 100%;
-  }
-
-  .banner-stat-card {
-    flex: 1;
-  }
-
-  .banner-text h2 {
-    font-size: 1.25rem;
-  }
-
-  .filter-bar-enhanced {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .search-box-enhanced input,
-  .search-box-enhanced input:focus {
+@media (max-width: 720px) {
+  .search-box-clean {
+    max-width: 100%;
     width: 100%;
   }
 }

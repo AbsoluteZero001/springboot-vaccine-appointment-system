@@ -1,218 +1,529 @@
 <template>
-  <div>
-    <SiteHeader active-nav="/" />
+  <div class="home-page">
+    <SiteHeader />
 
-    <!-- Hero Section -->
-    <section class="hero-section">
-      <div class="hero-particles">
-        <div v-for="i in 15" :key="i" class="hero-particle"></div>
-      </div>
-      <div class="hero-content">
-        <div class="hero-text">
-          <div class="hero-badge">
-            <span class="hero-badge-dot"></span>
-            国家免疫规划信息平台
+    <!-- Clean Clinical Split Hero + Auth Workspace -->
+    <section class="hero-workspace">
+      <div class="hero-inner">
+        <!-- Left Value Proposition -->
+        <div class="hero-left">
+          <div class="hero-pill">
+            <span class="hero-pill-dot"></span>
+            <span>国家免疫规划信息服务平台 · 在线实名预约</span>
           </div>
-          <h1>守护健康，<span>疫苗先行</span></h1>
-          <p>在线预约 · 安全接种 · 为全生命周期健康保驾护航<br/>科学防疫，共筑免疫屏障</p>
-          <div class="hero-stats">
-            <div class="hero-stat">
-              <h3><span class="ticker-value">10</span>万+</h3>
-              <p>服务人次</p>
+
+          <h1>科学防疫，守护全生命周期健康</h1>
+          <p class="hero-desc">
+            覆盖儿童免疫规划、成人预防与家庭成员代约服务。实时查看在库疫苗库存与接种程序，30 秒在线锁定时段，接种完成后自动生成可核验电子接种凭证。
+          </p>
+
+          <div class="hero-cta-row">
+            <button type="button" class="btn" @click="scrollToAuth">
+              <span>立即登录预约</span>
+              <ArrowRight :size="16" />
+            </button>
+            <router-link to="/guide" class="btn btn-outline">
+              <BookOpen :size="16" />
+              <span>查看预约流程指南</span>
+            </router-link>
+          </div>
+
+          <div class="hero-metrics">
+            <div class="metric-box">
+              <strong class="metric-val teal">10万+</strong>
+              <span>累计安全接种人次</span>
             </div>
-            <div class="hero-stat">
-              <h3><span class="ticker-value">50</span>+</h3>
-              <p>疫苗种类</p>
+            <div class="metric-box">
+              <strong class="metric-val">50+</strong>
+              <span>全年龄段在库疫苗</span>
             </div>
-            <div class="hero-stat">
-              <h3><span class="ticker-value">99</span>%</h3>
-              <p>满意度</p>
+            <div class="metric-box">
+              <strong class="metric-val green">99.2%</strong>
+              <span>用户服务满意度</span>
+            </div>
+          </div>
+
+          <!-- Auto-Rotating Clinical Poster Carousel -->
+          <div
+            class="hero-news-ticker"
+            @mouseenter="pauseHeroCarousel"
+            @mouseleave="startHeroCarousel"
+          >
+            <div class="ticker-head">
+              <div class="ticker-badge-group">
+                <span class="ticker-live-dot"></span>
+                <span class="ticker-heading">疫苗咨询与公告海报</span>
+                <span class="ticker-counter tabular-nums">
+                  0{{ heroSlideIndex + 1 }} / 0{{ heroNewsSlides.length }}
+                </span>
+              </div>
+              <div class="ticker-controls">
+                <div class="ticker-dots">
+                  <button
+                    v-for="(item, idx) in heroNewsSlides"
+                    :key="item.title"
+                    type="button"
+                    :class="['ticker-dot', { active: heroSlideIndex === idx }]"
+                    :aria-label="`切换到第 ${idx + 1} 张海报`"
+                    @click="goHeroSlide(idx)"
+                  ></button>
+                </div>
+                <button type="button" class="ticker-arrow" aria-label="上一张海报" @click="prevHeroSlide">
+                  <ChevronLeft :size="14" />
+                </button>
+                <button type="button" class="ticker-arrow" aria-label="下一张海报" @click="nextHeroSlide">
+                  <ChevronRight :size="14" />
+                </button>
+              </div>
+            </div>
+
+            <div class="ticker-viewport">
+              <div
+                class="ticker-track"
+                :style="{ transform: `translateX(-${heroSlideIndex * 100}%)` }"
+              >
+                <article
+                  v-for="(item, idx) in heroNewsSlides"
+                  :key="item.title"
+                  :class="['ticker-slide', { 'is-active': heroSlideIndex === idx }]"
+                >
+                  <!-- Custom Clinical Visual Poster Banner -->
+                  <div :class="['poster-banner', `poster-${item.posterTheme}`]">
+                    <div class="poster-bg-grid" aria-hidden="true"></div>
+                    <div class="poster-glow-orb orb-a" aria-hidden="true"></div>
+                    <div class="poster-glow-orb orb-b" aria-hidden="true"></div>
+                    <div class="poster-sheen" aria-hidden="true"></div>
+                    <div class="poster-content">
+                      <span class="poster-kicker">{{ item.posterBadge }}</span>
+                      <h4 class="poster-headline">{{ item.posterTitle }}</h4>
+                      <p class="poster-subline">{{ item.posterHighlight }}</p>
+                      <div class="poster-meta-tags">
+                        <span v-for="pt in item.posterPoints" :key="pt" class="poster-chip">
+                          {{ pt }}
+                        </span>
+                      </div>
+                    </div>
+
+                    <!-- Right Bespoke Medical Vector Art -->
+                    <div class="poster-art" aria-hidden="true">
+                      <svg v-if="item.posterType === 'hpv'" viewBox="0 0 180 140" class="poster-svg">
+                        <defs>
+                          <linearGradient id="hpvShieldGrad" x1="0" y1="0" x2="1" y2="1">
+                            <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28" />
+                            <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.08" />
+                          </linearGradient>
+                        </defs>
+                        <circle cx="98" cy="70" r="56" fill="url(#hpvShieldGrad)" class="svg-breathe" />
+                        <circle cx="98" cy="70" r="44" fill="none" stroke="rgba(255,255,255,0.34)" stroke-width="1.5" stroke-dasharray="5 5" class="svg-spin-slow" />
+                        <g class="svg-float-main">
+                          <path d="M98 24 L134 38 V68 C134 93 118 111 98 119 C78 111 62 93 62 68 V38 Z" fill="rgba(255,255,255,0.2)" stroke="#FFFFFF" stroke-width="2" />
+                          <path d="M88 68 L95 75 L110 58" fill="none" stroke="#FFFFFF" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" />
+                        </g>
+                        <g class="svg-float-pill">
+                          <rect x="18" y="86" width="56" height="24" rx="12" fill="#FFFFFF" opacity="0.94" />
+                          <text x="46" y="102" text-anchor="middle" font-size="11" font-weight="700" fill="#0F766E">9-45岁</text>
+                        </g>
+                      </svg>
+
+                      <svg v-else-if="item.posterType === 'flu'" viewBox="0 0 180 140" class="poster-svg">
+                        <circle cx="100" cy="70" r="54" fill="rgba(255,255,255,0.16)" class="svg-breathe" />
+                        <circle cx="100" cy="70" r="46" fill="none" stroke="rgba(255,255,255,0.24)" stroke-dasharray="4 6" class="svg-spin-slow" />
+                        <g class="svg-float-main">
+                          <rect x="74" y="34" width="52" height="74" rx="10" fill="rgba(255,255,255,0.24)" stroke="#FFFFFF" stroke-width="2" />
+                          <rect x="86" y="24" width="28" height="12" rx="4" fill="#FFFFFF" opacity="0.92" />
+                          <rect x="82" y="54" width="36" height="26" rx="5" fill="#FFFFFF" opacity="0.94" />
+                          <path d="M100 60 V74 M93 67 H107" stroke="#0284C7" stroke-width="3" stroke-linecap="round" />
+                        </g>
+                        <g class="svg-float-pill">
+                          <rect x="16" y="84" width="60" height="24" rx="12" fill="#FFFFFF" opacity="0.94" />
+                          <text x="46" y="100" text-anchor="middle" font-size="11" font-weight="700" fill="#0369A1">四价防护</text>
+                        </g>
+                      </svg>
+
+                      <svg v-else-if="item.posterType === 'notice'" viewBox="0 0 180 140" class="poster-svg">
+                        <circle cx="100" cy="70" r="54" fill="rgba(255,255,255,0.14)" class="svg-breathe" />
+                        <g class="svg-float-main">
+                          <rect x="68" y="26" width="64" height="86" rx="10" fill="rgba(255,255,255,0.2)" stroke="#FFFFFF" stroke-width="2" />
+                          <rect x="86" y="20" width="28" height="12" rx="4" fill="#FEF3C7" />
+                          <path d="M80 54 H120 M80 70 H116 M80 86 H108" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" opacity="0.92" />
+                        </g>
+                        <g class="svg-float-pill">
+                          <circle cx="126" cy="96" r="18" fill="#F59E0B" stroke="#FFFFFF" stroke-width="2" />
+                          <text x="126" y="100" text-anchor="middle" font-size="10" font-weight="800" fill="#FFFFFF">30分</text>
+                        </g>
+                      </svg>
+
+                      <svg v-else viewBox="0 0 180 140" class="poster-svg">
+                        <circle cx="98" cy="70" r="54" fill="rgba(255,255,255,0.16)" class="svg-breathe" />
+                        <g class="svg-float-main">
+                          <path d="M98 28 C82 28 66 38 66 58 C66 86 98 108 98 108 C98 108 130 86 130 58 C130 38 114 28 98 28 Z" fill="rgba(255,255,255,0.22)" stroke="#FFFFFF" stroke-width="2" />
+                          <path d="M76 68 H90 L95 53 L103 81 L109 64 H122" fill="none" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" class="svg-ecg-pulse" />
+                        </g>
+                        <g class="svg-float-pill">
+                          <rect x="16" y="86" width="60" height="24" rx="12" fill="#FFFFFF" opacity="0.94" />
+                          <text x="46" y="102" text-anchor="middle" font-size="11" font-weight="700" fill="#047857">&gt;90%效</text>
+                        </g>
+                      </svg>
+                    </div>
+                  </div>
+
+                  <div class="ticker-body">
+                    <div class="ticker-title-row">
+                      <span :class="['ticker-tag', item.tagClass]">{{ item.tag }}</span>
+                      <h3 class="ticker-title">{{ item.title }}</h3>
+                    </div>
+                    <p class="ticker-desc">{{ item.desc }}</p>
+                  </div>
+
+                  <div class="ticker-foot">
+                    <span class="ticker-source">
+                      <BellRing :size="13" />
+                      <span>{{ item.source }} · {{ item.date }}</span>
+                    </span>
+                    <router-link :to="item.to" class="ticker-link">
+                      <span>{{ item.actionText }}</span>
+                      <ArrowRight :size="13" />
+                    </router-link>
+                  </div>
+                </article>
+              </div>
             </div>
           </div>
         </div>
-        <div class="hero-poster">
-          <div class="hero-poster-bg">
-            <MedicalIllustration type="shield" size="md" width="140px"/>
-          </div>
-          <div class="hero-poster-content">
-            <div class="hero-poster-icon-wrap">
-              <span class="hero-poster-icon-animated">🛡️</span>
+
+        <!-- Right Clean White Auth Card -->
+        <div id="auth-panel" class="auth-card">
+          <div class="auth-card-head">
+            <div>
+              <h2>{{ activeTab === 'user-login' ? '欢迎使用预约服务' : '创建个人预约账号' }}</h2>
+              <p>
+                {{
+                  activeTab === 'user-login'
+                    ? '支持用户名、已验证邮箱或手机号登录'
+                    : '实名与生日资料将在认证时按身份证自动补全'
+                }}
+              </p>
             </div>
-            <h3>全民疫苗接种</h3>
-            <p>保护自己，守护家人</p>
-            <span class="poster-badge">立即预约 →</span>
+            <div class="auth-head-badge">
+              <ShieldCheck :size="20" />
+            </div>
           </div>
+
+          <!-- Segmented Control -->
+          <div class="auth-segmented">
+            <button
+              type="button"
+              :class="['seg-btn', { active: activeTab === 'user-login' }]"
+              @click="activeTab = 'user-login'"
+            >
+              <User :size="14" />
+              <span>用户登录</span>
+            </button>
+            <button
+              type="button"
+              :class="['seg-btn', { active: activeTab === 'user-register' }]"
+              @click="activeTab = 'user-register'"
+            >
+              <Mail :size="14" />
+              <span>用户注册</span>
+            </button>
+          </div>
+
+          <!-- User Login -->
+          <form v-if="activeTab === 'user-login'" class="auth-form" @submit.prevent="handleLogin">
+            <div class="form-group">
+              <label>登录账号</label>
+              <div class="input-icon-wrap">
+                <User :size="15" class="input-icon" />
+                <input
+                  v-model="loginForm.account"
+                  autocomplete="username"
+                  class="form-control"
+                  maxlength="100"
+                  placeholder="请输入用户名 / 邮箱 / 手机号"
+                  required
+                  type="text"
+                />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <div class="label-row">
+                <label style="margin-bottom:0;">登录密码</label>
+                <button class="link-btn" type="button" @click="openForgotModal">忘记密码？</button>
+              </div>
+              <div class="input-icon-wrap">
+                <Lock :size="15" class="input-icon" />
+                <input
+                  v-model="loginForm.password"
+                  autocomplete="current-password"
+                  class="form-control input-has-right"
+                  maxlength="72"
+                  placeholder="请输入密码"
+                  required
+                  :type="showLoginPassword ? 'text' : 'password'"
+                />
+                <button
+                  type="button"
+                  class="input-toggle-eye"
+                  :aria-label="showLoginPassword ? '隐藏密码' : '显示密码'"
+                  @click="showLoginPassword = !showLoginPassword"
+                >
+                  <EyeOff v-if="showLoginPassword" :size="15" />
+                  <Eye v-else :size="15" />
+                </button>
+              </div>
+            </div>
+
+            <div v-if="showLoginTurnstile" class="form-group turnstile-box">
+              <div ref="loginTurnstileEl"></div>
+            </div>
+
+            <LoginMessage :data="loginMsgData" />
+
+            <button class="btn auth-submit-btn" type="submit">
+              <span>立即登录</span>
+              <ArrowRight :size="16" />
+            </button>
+
+            <div class="auth-card-foot">
+              <span class="security-note"><Lock :size="12" /> 等保加密传输 · 防爆破保护</span>
+              <span class="switch-tip">
+                新用户？
+                <button class="link-btn" type="button" @click="activeTab = 'user-register'">去注册</button>
+              </span>
+            </div>
+
+            <div class="login-trust-panel">
+              <div class="trust-panel-head">平台预约保障与便捷服务</div>
+              <div class="trust-list">
+                <div class="trust-item">
+                  <ShieldCheck :size="15" class="trust-icon" />
+                  <div>
+                    <strong>官方冷链可溯源</strong>
+                    <span>全批次疫苗批签发可查，接种留观记录闭环归档</span>
+                  </div>
+                </div>
+                <div class="trust-item">
+                  <Calendar :size="15" class="trust-icon" />
+                  <div>
+                    <strong>分时段精准锁号</strong>
+                    <span>支持本人及家庭成员同号代约，到期前自动消息提醒</span>
+                  </div>
+                </div>
+                <div class="trust-item">
+                  <Award :size="15" class="trust-icon" />
+                  <div>
+                    <strong>电子接种凭证核验</strong>
+                    <span>接种核销后实时生成标准电子凭证，支持打印留档</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </form>
+
+          <!-- User Register -->
+          <form v-else class="auth-form" @submit.prevent="handleRegister">
+            <div class="form-group">
+              <label>用户名 <span class="label-required">*</span></label>
+              <div class="input-icon-wrap">
+                <User :size="15" class="input-icon" />
+                <input
+                  v-model="regForm.username"
+                  autocomplete="off"
+                  name="regUsername"
+                  class="form-control"
+                  maxlength="50"
+                  placeholder="2-50位字母或数字，不含 @"
+                  required
+                  type="text"
+                />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label>绑定邮箱 <span class="label-required">*</span></label>
+              <div class="input-icon-wrap">
+                <Mail :size="15" class="input-icon" />
+                <input
+                  v-model="regForm.email"
+                  autocomplete="email"
+                  name="regEmail"
+                  class="form-control"
+                  maxlength="100"
+                  placeholder="请输入完整邮箱地址，例如 name@example.com"
+                  required
+                  type="email"
+                />
+              </div>
+              <div v-if="showEmailDomainHints" class="email-domain-hints">
+                <button
+                  v-for="domain in emailDomains"
+                  :key="domain"
+                  type="button"
+                  class="domain-chip"
+                  @mousedown.prevent="applyEmailDomain(domain)"
+                >
+                  {{ regEmailPrefix }}{{ domain }}
+                </button>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label>手机号 <span class="label-optional">（选填）</span></label>
+              <div class="input-icon-wrap">
+                <Phone :size="15" class="input-icon" />
+                <input
+                  v-model="regForm.phone"
+                  autocomplete="tel"
+                  class="form-control"
+                  maxlength="20"
+                  placeholder="用于接收预约与接种通知"
+                  type="text"
+                />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label>邮箱验证码 <span class="label-required">*</span></label>
+              <div class="code-row">
+                <input
+                  v-model="regForm.emailCode"
+                  autocomplete="one-time-code"
+                  class="form-control"
+                  inputmode="numeric"
+                  maxlength="6"
+                  placeholder="6 位数字验证码"
+                  required
+                  type="text"
+                />
+                <button :disabled="!canSendCode" class="btn-code" type="button" @click="handleSendCode">
+                  {{ codeButtonText }}
+                </button>
+              </div>
+              <p class="code-tip">6 位数字验证码 10 分钟内有效，未收到请检查垃圾邮件</p>
+            </div>
+
+            <div class="form-group">
+              <label>设置密码 <span class="label-required">*</span></label>
+              <div class="input-icon-wrap">
+                <Lock :size="15" class="input-icon" />
+                <input
+                  v-model="regForm.password"
+                  autocomplete="new-password"
+                  class="form-control input-has-right"
+                  maxlength="72"
+                  minlength="6"
+                  placeholder="请设置 6-72 位登录密码"
+                  required
+                  :type="showRegPassword ? 'text' : 'password'"
+                />
+                <button
+                  type="button"
+                  class="input-toggle-eye"
+                  :aria-label="showRegPassword ? '隐藏密码' : '显示密码'"
+                  @click="showRegPassword = !showRegPassword"
+                >
+                  <EyeOff v-if="showRegPassword" :size="15" />
+                  <Eye v-else :size="15" />
+                </button>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label>确认密码 <span class="label-required">*</span></label>
+              <div class="input-icon-wrap">
+                <Lock :size="15" class="input-icon" />
+                <input
+                  v-model="regForm.confirmPassword"
+                  autocomplete="new-password"
+                  class="form-control input-has-right"
+                  maxlength="72"
+                  minlength="6"
+                  placeholder="请再次输入密码以确认"
+                  required
+                  :type="showRegConfirmPassword ? 'text' : 'password'"
+                />
+                <button
+                  type="button"
+                  class="input-toggle-eye"
+                  :aria-label="showRegConfirmPassword ? '隐藏确认密码' : '显示确认密码'"
+                  @click="showRegConfirmPassword = !showRegConfirmPassword"
+                >
+                  <EyeOff v-if="showRegConfirmPassword" :size="15" />
+                  <Eye v-else :size="15" />
+                </button>
+              </div>
+            </div>
+
+            <div v-if="showRegTurnstile" class="form-group turnstile-box">
+              <div ref="regTurnstileEl"></div>
+            </div>
+
+            <LoginMessage :data="regMsgData" />
+
+            <button class="btn auth-submit-btn" type="submit">
+              <span>完成注册并登录</span>
+              <ArrowRight :size="16" />
+            </button>
+          </form>
         </div>
       </div>
     </section>
 
-    <!-- Main Content -->
+    <!-- Main Content Below Fold -->
     <main class="homepage-main">
       <div class="container">
-        <div class="homepage-layout">
-          <!-- Left Column -->
-          <div class="homepage-left">
-            <div class="section-title">
-              <span class="section-title-icon">📢</span>
-              <h2>疫苗防控热点资讯</h2>
-              <a class="more-link" href="#">
-                更多 <span class="more-arrow">→</span>
-              </a>
-            </div>
+        <!-- News Section -->
+        <section class="home-section">
+          <div class="section-title">
+            <span class="section-icon-badge"><Newspaper :size="17" /></span>
+            <h2>疫苗防控热点资讯</h2>
+            <router-link class="more-link" to="/news">
+              查看全部资讯 <ChevronRight :size="15" />
+            </router-link>
+          </div>
+          <NewsCarousel />
+        </section>
 
-            <NewsCarousel />
-
-            <div class="section-title" style="margin-top: 12px;">
-              <span class="section-title-icon">✨</span>
-              <h2>平台服务</h2>
-            </div>
-
-            <div class="info-grid">
-              <div class="info-card-enhanced">
-                <div class="info-card-icon-wrap blue">
-                  <MedicalIllustration type="calendar" size="sm" width="40px"/>
-                </div>
-                <h3>在线预约</h3>
-                <p>足不出户即可预约疫苗接种，选择就近接种点与合适时间段，方便快捷。</p>
-              </div>
-              <div class="info-card-enhanced">
-                <div class="info-card-icon-wrap green">
-                  <MedicalIllustration type="shield" size="sm" width="40px"/>
-                </div>
-                <h3>安全可靠</h3>
-                <p>严格保护个人隐私信息，所有数据加密传输，符合国家信息安全等级保护要求。</p>
-              </div>
-              <div class="info-card-enhanced">
-                <div class="info-card-icon-wrap purple">
-                  <MedicalIllustration type="doctor" size="sm" width="40px"/>
-                </div>
-                <h3>接种记录</h3>
-                <p>在线查看个人完整疫苗接种记录，电子凭证随时下载，入学出国必备。</p>
-              </div>
-              <div class="info-card-enhanced">
-                <div class="info-card-icon-wrap pink">
-                  <MedicalIllustration type="heartbeat" size="sm" width="60px"/>
-                </div>
-                <h3>智能提醒</h3>
-                <p>接种前自动推送提醒通知，续种时间智能计算，不再错过任何一针疫苗。</p>
-              </div>
-            </div>
+        <!-- Platform Core Services -->
+        <section class="home-section">
+          <div class="section-title">
+            <span class="section-icon-badge"><Sparkles :size="17" /></span>
+            <h2>平台核心服务</h2>
           </div>
 
-          <!-- Right Column - Login Card -->
-          <div class="homepage-right">
-            <div class="login-card-enhanced">
-              <div class="login-card-header-enhanced">
-                <div class="login-header-icon">
-                  <MedicalIllustration type="hospital" size="sm" width="50px"/>
-                </div>
-                <h2>欢迎登录</h2>
-                <p>登录后即可预约疫苗接种</p>
+          <div class="services-grid">
+            <div class="service-card">
+              <div class="service-icon teal">
+                <Calendar :size="20" />
               </div>
-
-              <div class="login-tabs-enhanced">
-                <button :class="['login-tab-enhanced', { active: activeTab === 'user-login' }]"
-                        @click="activeTab = 'user-login'">
-                  <span>🔑</span> 用户登录
-                </button>
-                <button :class="['login-tab-enhanced', { active: activeTab === 'user-register' }]"
-                        @click="activeTab = 'user-register'">
-                  <span>📝</span> 用户注册
-                </button>
+              <h3>在线精准预约</h3>
+              <p>足不出户查询余苗库存，按半小时精确锁定时段，减少现场等候。</p>
+            </div>
+            <div class="service-card">
+              <div class="service-icon sky">
+                <ShieldCheck :size="20" />
               </div>
-
-              <!-- User Login -->
-              <div :class="['login-tab-content', { active: activeTab === 'user-login' }]">
-                <form @submit.prevent="handleLogin">
-                  <div class="form-group-enhanced">
-                    <label>登录账号</label>
-                    <div class="input-icon-wrap">
-                      <span class="input-icon">👤</span>
-                      <input v-model="loginForm.account" autocomplete="username" class="form-control input-enhanced"
-                             maxlength="100" placeholder="请输入用户名 / 邮箱 / 手机号" required type="text"/>
-                    </div>
-                  </div>
-                  <div class="form-group-enhanced">
-                    <div class="label-row">
-                      <label style="margin-bottom:0;">密码</label>
-                      <button class="link-btn" type="button" @click="openForgotModal">忘记密码？</button>
-                    </div>
-                    <div class="input-icon-wrap">
-                      <span class="input-icon">🔒</span>
-                      <input v-model="loginForm.password" autocomplete="current-password" class="form-control input-enhanced"
-                             maxlength="72" placeholder="请输入密码" required type="password"/>
-                    </div>
-                  </div>
-                  <div v-if="showLoginTurnstile" class="form-group-enhanced turnstile-box">
-                    <div ref="loginTurnstileEl"></div>
-                  </div>
-                  <LoginMessage :data="loginMsgData" />
-                  <div class="btn-center-wrap">
-                    <button class="btn btn-shimmer btn-login-submit" type="submit">登 录</button>
-                  </div>
-                  <div class="auth-quick-links">
-                    <span>还没有账号？</span>
-                    <button class="link-btn" type="button" @click="activeTab = 'user-register'">立即注册</button>
-                  </div>
-                </form>
+              <h3>实名隐私保护</h3>
+              <p>全链路加密传输并严格脱敏展示证件号，符合国家等保安全规范。</p>
+            </div>
+            <div class="service-card">
+              <div class="service-icon green">
+                <Award :size="20" />
               </div>
-
-              <!-- User Register -->
-              <div :class="['login-tab-content', { active: activeTab === 'user-register' }]">
-                <form @submit.prevent="handleRegister">
-                  <div class="form-group-enhanced">
-                    <label>用户名 <span class="label-required">*</span></label>
-                    <input v-model="regForm.username" autocomplete="username" class="form-control input-enhanced"
-                           maxlength="50" placeholder="请设置用户名（2-50位，不含@）" required type="text"/>
-                  </div>
-                  <div class="form-group-enhanced">
-                    <label>邮箱 <span class="label-required">*</span></label>
-                    <div class="input-icon-wrap">
-                      <span class="input-icon">✉️</span>
-                      <input v-model="regForm.email" autocomplete="email" class="form-control input-enhanced"
-                             maxlength="100" placeholder="支持 QQ / 163 / Outlook / Gmail / 企业邮箱等" required type="email"/>
-                    </div>
-                  </div>
-                  <div class="form-group-enhanced">
-                    <label>手机号 <span class="label-optional">（选填）</span></label>
-                    <input v-model="regForm.phone" autocomplete="tel" class="form-control input-enhanced"
-                           maxlength="20" placeholder="选填，可用于接种通知与手机号登录" type="text"/>
-                  </div>
-                  <div class="form-group-enhanced">
-                    <label>邮箱验证码 <span class="label-required">*</span></label>
-                    <div class="code-row">
-                      <input v-model="regForm.emailCode" autocomplete="one-time-code" class="form-control input-enhanced"
-                             inputmode="numeric" maxlength="6" placeholder="6 位数字验证码" required type="text"/>
-                      <button :disabled="!canSendCode" class="btn-code" type="button" @click="handleSendCode">
-                        {{ codeButtonText }}
-                      </button>
-                    </div>
-                    <p class="code-tip">系统将向您的邮箱发送 6 位验证码（10 分钟内有效），未收到请检查垃圾邮件</p>
-                  </div>
-                  <div class="form-group-enhanced">
-                    <label>密码 <span class="label-required">*</span></label>
-                    <input v-model="regForm.password" autocomplete="new-password" class="form-control input-enhanced"
-                           maxlength="72" minlength="6" placeholder="请设置密码（6-72位）" required type="password"/>
-                  </div>
-                  <div class="form-group-enhanced">
-                    <label>确认密码 <span class="label-required">*</span></label>
-                    <input v-model="regForm.confirmPassword" autocomplete="new-password" class="form-control input-enhanced"
-                           maxlength="72" minlength="6" placeholder="请再次输入密码" required type="password"/>
-                  </div>
-                  <div v-if="showRegTurnstile" class="form-group-enhanced turnstile-box">
-                    <div ref="regTurnstileEl"></div>
-                  </div>
-                  <p class="register-hint">性别、生日等资料可在登录后到「个人资料」完善；实名认证时会按身份证自动补全。</p>
-                  <LoginMessage :data="regMsgData" />
-                  <div class="btn-center-wrap">
-                    <button class="btn btn-shimmer btn-login-submit" type="submit">注 册</button>
-                  </div>
-                </form>
+              <h3>电子接种凭证</h3>
+              <p>完成接种自动归档接种记录，支持在线核验与高清凭证一键打印。</p>
+            </div>
+            <div class="service-card">
+              <div class="service-icon amber">
+                <BellRing :size="20" />
               </div>
-
+              <h3>智能续种提醒</h3>
+              <p>多剂次疫苗自动推算下针时间，接种前主动提醒避免遗漏。</p>
             </div>
           </div>
-        </div>
+        </section>
       </div>
     </main>
 
@@ -223,67 +534,122 @@
       <div class="modal-enhanced" style="max-width:460px;">
         <div class="modal-header">
           <div class="modal-header-left">
-            <span class="modal-header-icon">🔑</span>
+            <span class="modal-header-icon"><Lock :size="16" /></span>
             <h3>找回密码（邮箱验证）</h3>
           </div>
-          <button class="modal-close" type="button" @click="closeForgotModal">✕</button>
+          <button class="modal-close" type="button" @click="closeForgotModal" aria-label="关闭">
+            <X :size="16" />
+          </button>
         </div>
         <div class="modal-body">
-          <p class="register-hint" style="margin-top:0;">
-            请输入账号绑定的已验证邮箱接收 6 位验证码重置密码（暂未接入短信找回服务）。
-          </p>
+          <div class="forgot-info-box">
+            <Info :size="16" />
+            <p>请输入账号绑定的已验证邮箱接收 6 位验证码，校验通过后即可直接设置新密码（暂未接入短信找回）。</p>
+          </div>
           <form @submit.prevent="handleResetPassword">
-            <div class="form-group-enhanced">
+            <div class="form-group">
               <label>绑定邮箱 <span class="label-required">*</span></label>
-              <input v-model="forgotForm.email" autocomplete="email" class="form-control input-enhanced"
-                     maxlength="100" placeholder="请输入注册/绑定的邮箱地址" required type="email"/>
+              <div class="input-icon-wrap">
+                <Mail :size="15" class="input-icon" />
+                <input
+                  v-model="forgotForm.email"
+                  autocomplete="email"
+                  class="form-control"
+                  maxlength="100"
+                  placeholder="请输入注册或绑定的邮箱地址"
+                  required
+                  type="email"
+                />
+              </div>
             </div>
-            <div class="form-group-enhanced">
+            <div class="form-group">
               <label>邮箱验证码 <span class="label-required">*</span></label>
               <div class="code-row">
-                <input v-model="forgotForm.emailCode" class="form-control input-enhanced" inputmode="numeric"
-                       maxlength="6" placeholder="6 位数字验证码" required type="text"/>
+                <input
+                  v-model="forgotForm.emailCode"
+                  class="form-control"
+                  inputmode="numeric"
+                  maxlength="6"
+                  placeholder="6 位数字验证码"
+                  required
+                  type="text"
+                />
                 <button :disabled="!canSendForgotCode" class="btn-code" type="button" @click="handleSendForgotCode">
                   {{ forgotCodeButtonText }}
                 </button>
               </div>
             </div>
-            <div class="form-group-enhanced">
+            <div class="form-group">
               <label>新密码 <span class="label-required">*</span></label>
-              <input v-model="forgotForm.newPassword" autocomplete="new-password" class="form-control input-enhanced"
-                     maxlength="72" minlength="6" placeholder="请设置新密码（6-72位）" required type="password"/>
+              <input
+                v-model="forgotForm.newPassword"
+                autocomplete="new-password"
+                class="form-control"
+                maxlength="72"
+                minlength="6"
+                placeholder="请设置新密码（6-72位）"
+                required
+                type="password"
+              />
             </div>
-            <div class="form-group-enhanced">
+            <div class="form-group">
               <label>确认新密码 <span class="label-required">*</span></label>
-              <input v-model="forgotForm.confirmPassword" autocomplete="new-password" class="form-control input-enhanced"
-                     maxlength="72" minlength="6" placeholder="请再次输入新密码" required type="password"/>
+              <input
+                v-model="forgotForm.confirmPassword"
+                autocomplete="new-password"
+                class="form-control"
+                maxlength="72"
+                minlength="6"
+                placeholder="请再次输入新密码"
+                required
+                type="password"
+              />
             </div>
-            <div v-if="securityConfig.turnstileEnabled" class="form-group-enhanced turnstile-box">
+            <div v-if="securityConfig.turnstileEnabled" class="form-group turnstile-box">
               <div ref="forgotTurnstileEl"></div>
             </div>
             <LoginMessage :data="forgotMsgData" />
-            <div class="btn-center-wrap" style="margin-top:8px;">
-              <button class="btn btn-shimmer btn-login-submit" type="submit">确认重置密码</button>
+            <div class="forgot-actions">
+              <button class="btn btn-outline" type="button" @click="closeForgotModal">取消</button>
+              <button class="btn" type="submit" style="flex:1;">确认重置密码</button>
             </div>
           </form>
         </div>
       </div>
     </div>
 
-    <!-- Alert container for inline alerts -->
-    <ModalMessage ref="alertRef"/>
+    <ModalMessage ref="alertRef" />
   </div>
 </template>
 
 <script setup>
 import {computed, nextTick, onMounted, onUnmounted, reactive, ref, watch} from 'vue'
 import {useRouter} from 'vue-router'
+import {
+  ArrowRight,
+  Award,
+  BellRing,
+  BookOpen,
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  EyeOff,
+  Info,
+  Lock,
+  Mail,
+  Newspaper,
+  Phone,
+  ShieldCheck,
+  Sparkles,
+  User,
+  X
+} from 'lucide-vue-next'
 import SiteHeader from '@/components/SiteHeader.vue'
 import SiteFooter from '@/components/SiteFooter.vue'
 import NewsCarousel from '@/components/NewsCarousel.vue'
 import LoginMessage from '@/components/LoginMessage.vue'
 import ModalMessage from '@/components/ModalMessage.vue'
-import MedicalIllustration from '@/components/MedicalIllustration.vue'
 import {useAuthStore} from '@/stores/auth'
 
 const router = useRouter()
@@ -291,6 +657,106 @@ const auth = useAuthStore()
 const alertRef = ref(null)
 
 const activeTab = ref('user-login')
+const showLoginPassword = ref(false)
+const showRegPassword = ref(false)
+const showRegConfirmPassword = ref(false)
+
+const heroNewsSlides = [
+  {
+    tag: '疫苗咨询',
+    tagClass: 'teal',
+    posterType: 'hpv',
+    posterTheme: 'teal',
+    posterBadge: 'HPV 防护扩龄宣传',
+    posterTitle: '九价 HPV 疫苗扩龄 9–45 岁',
+    posterHighlight: '实名认证即可线上锁号 · 支持母亲与伴侣家庭代约',
+    posterPoints: ['三剂免疫程序', '支持家属代约', '实时库存可查'],
+    title: '九价 HPV 疫苗已正式扩龄至 9-45 岁女性接种',
+    desc: '适龄人群可实名建档后在线锁定时段，支持绑定家庭成员一键代约，系统按剂次间隔提醒后续接种。',
+    source: '国家药监局免疫科普',
+    date: '2026-04-27',
+    to: '/news',
+    actionText: '了解接种条件'
+  },
+  {
+    tag: '预约提醒',
+    tagClass: 'sky',
+    posterType: 'flu',
+    posterTheme: 'sky',
+    posterBadge: '季节性流感免疫专栏',
+    posterTitle: '四价流感疫苗错峰早接种',
+    posterHighlight: '一老一小重点防护 · 接种后约 2–4 周建立保护抗体',
+    posterPoints: ['门诊余苗充足', '30秒快速锁号', '老人儿童优先'],
+    title: '季节性四价流感疫苗库存充足，建议错峰早接种',
+    desc: '老年人、儿童及慢性基础病患者建议在流感高发季前 2-4 周完成接种，有效降低重症感染风险。',
+    source: '中国疾控中心',
+    date: '2026-04-26',
+    to: '/news',
+    actionText: '查看余苗公告'
+  },
+  {
+    tag: '接种须知',
+    tagClass: 'amber',
+    posterType: 'notice',
+    posterTheme: 'slate',
+    posterBadge: '临床安全核验指南',
+    posterTitle: '接种前健康告知与禁忌须知',
+    posterHighlight: '急性发热或过敏期请暂缓 · 接种后需现场留观满 30 分钟',
+    posterPoints: ['携带身份证件', '避开饮酒熬夜', '30分钟留观'],
+    title: '发热或急性病发作期建议暂缓接种，请留意禁忌告知',
+    desc: '接种前 3 天避免饮酒与过度劳累；如对疫苗辅料、新霉素过敏或正在急性发作期，请先咨询医生。',
+    source: '门诊咨询热线 12320',
+    date: '2026-04-25',
+    to: '/guide',
+    actionText: '查看接种指南'
+  },
+  {
+    tag: '中老年防护',
+    tagClass: 'teal',
+    posterType: 'zoster',
+    posterTheme: 'emerald',
+    posterBadge: '50 岁及以上成人免疫',
+    posterTitle: '重组带状疱疹疫苗防护计划',
+    posterHighlight: '临床保护效力超 90% · 两剂间隔 2–6 个月完成免疫',
+    posterPoints: ['预防神经痛', '长效保护力', '两剂次程序'],
+    title: '50 岁及以上成人推荐接种重组带状疱疹疫苗',
+    desc: '临床研究显示其预防带状疱疹保护效力超过 90%，完成两剂免疫可显著降低后遗神经痛风险。',
+    source: '健康中国专栏',
+    date: '2026-04-24',
+    to: '/news',
+    actionText: '阅读健康科普'
+  }
+]
+
+const heroSlideIndex = ref(0)
+let heroCarouselTimer = null
+
+function nextHeroSlide() {
+  heroSlideIndex.value = (heroSlideIndex.value + 1) % heroNewsSlides.length
+}
+
+function prevHeroSlide() {
+  heroSlideIndex.value = (heroSlideIndex.value - 1 + heroNewsSlides.length) % heroNewsSlides.length
+}
+
+function goHeroSlide(index) {
+  heroSlideIndex.value = index
+  startHeroCarousel()
+}
+
+function pauseHeroCarousel() {
+  if (heroCarouselTimer) {
+    clearInterval(heroCarouselTimer)
+    heroCarouselTimer = null
+  }
+}
+
+function startHeroCarousel() {
+  pauseHeroCarousel()
+  heroCarouselTimer = setInterval(nextHeroSlide, 2800)
+}
+
+const emailDomains = ['@qq.com', '@163.com', '@gmail.com', '@outlook.com', '@foxmail.com']
 
 const loginForm = reactive({ account: '', password: '' })
 const regForm = reactive({
@@ -301,6 +767,22 @@ const regForm = reactive({
   email: '',
   emailCode: ''
 })
+
+const regEmailPrefix = computed(() => {
+  const val = (regForm.email || '').trim()
+  return val.split('@')[0] || ''
+})
+
+const showEmailDomainHints = computed(() => {
+  const val = (regForm.email || '').trim()
+  return val.length > 0 && !val.includes('@')
+})
+
+function applyEmailDomain(domain) {
+  const prefix = regEmailPrefix.value
+  if (!prefix) return
+  regForm.email = `${prefix}${domain}`
+}
 
 const showForgotModal = ref(false)
 const forgotForm = reactive({
@@ -313,6 +795,10 @@ const forgotForm = reactive({
 const loginMsgData = ref(null)
 const regMsgData = ref(null)
 const forgotMsgData = ref(null)
+
+function scrollToAuth() {
+  document.getElementById('auth-panel')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+}
 
 // ── Turnstile 人机验证 ─────────────────────────────────────
 const securityConfig = reactive({
@@ -405,7 +891,7 @@ const emailChanged = computed(() => regForm.email.trim().toLowerCase() !== codeS
 const canSendCode = computed(() => !codeSending.value && (countdown.value <= 0 || emailChanged.value))
 const codeButtonText = computed(() => {
   if (codeSending.value) return '发送中...'
-  if (countdown.value > 0 && !emailChanged.value) return `${countdown.value} 秒后重发`
+  if (countdown.value > 0 && !emailChanged.value) return `已发送 (${countdown.value}s)`
   return '获取验证码'
 })
 
@@ -413,7 +899,7 @@ const forgotEmailChanged = computed(() => forgotForm.email.trim().toLowerCase() 
 const canSendForgotCode = computed(() => !forgotCodeSending.value && (forgotCountdown.value <= 0 || forgotEmailChanged.value))
 const forgotCodeButtonText = computed(() => {
   if (forgotCodeSending.value) return '发送中...'
-  if (forgotCountdown.value > 0 && !forgotEmailChanged.value) return `${forgotCountdown.value} 秒后重发`
+  if (forgotCountdown.value > 0 && !forgotEmailChanged.value) return `已发送 (${forgotCountdown.value}s)`
   return '获取验证码'
 })
 
@@ -471,9 +957,7 @@ async function handleSendCode() {
   }
 
   if (result.error) {
-    if (result.captchaRequired) {
-      regCaptchaTriggered.value = true
-    }
+    if (result.captchaRequired) regCaptchaTriggered.value = true
     regMsgData.value = {error: result.error}
     if (result.retryAfter > 0) startCountdown(result.retryAfter)
     showAlert(result.error, 'error')
@@ -653,12 +1137,8 @@ async function handleRegister() {
     email,
     emailCode: regForm.emailCode.trim()
   }
-  if (rawPhone) {
-    payload.phone = rawPhone
-  }
-  if (regTurnstileToken.value) {
-    payload.turnstileToken = regTurnstileToken.value
-  }
+  if (rawPhone) payload.phone = rawPhone
+  if (regTurnstileToken.value) payload.turnstileToken = regTurnstileToken.value
 
   const result = await auth.registerUser(payload)
   if (!result.error) {
@@ -676,14 +1156,13 @@ async function handleRegister() {
     codeSentEmail.value = ''
     clearCountdown()
   } else {
-    if (result.captchaRequired) {
-      regCaptchaTriggered.value = true
-    }
+    if (result.captchaRequired) regCaptchaTriggered.value = true
     regMsgData.value = result
   }
 }
 
 onMounted(async () => {
+  startHeroCarousel()
   if (auth.isLoggedIn) {
     if (auth.isAdmin) router.replace('/admin')
     else router.replace('/dashboard')
@@ -702,102 +1181,627 @@ onMounted(async () => {
 onUnmounted(() => {
   clearCountdown()
   clearForgotCountdown()
+  pauseHeroCarousel()
 })
 </script>
 
 <style scoped>
-/* Enhanced Hero */
-.hero-badge {
+.hero-workspace {
+  background: linear-gradient(135deg, #E6FFFA 0%, #F0FDFA 32%, #F8FAFC 70%, #E0F2FE 100%);
+  border-bottom: 1px solid var(--border-color);
+  padding: 26px 0 42px;
+}
+
+.hero-inner {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 0 28px;
+  display: grid;
+  grid-template-columns: 1fr 468px;
+  gap: 44px;
+  align-items: stretch;
+}
+
+.hero-left {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 2px;
+  min-width: 0;
+}
+
+.hero-pill {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  padding: 6px 18px;
-  border-radius: 50px;
-  font-size: 0.82rem;
-  color: rgba(255, 255, 255, 0.8);
-  margin-bottom: 16px;
-  backdrop-filter: blur(5px);
+  background: var(--bg-card);
+  border: 1px solid var(--primary-tint);
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--primary-dark);
+  width: fit-content;
 }
 
-.hero-badge-dot {
+.hero-pill-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #4cc9f0;
-  animation: pulse-glow 2s infinite;
+  background: var(--primary-color);
 }
 
-.hero-poster {
-  position: relative;
-  flex: 0 0 380px;
-  height: 320px;
-  border-radius: 20px;
+.hero-left h1 {
+  font-size: 2.4rem;
+  font-weight: 800;
+  color: var(--dark-color);
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+
+.hero-desc {
+  font-size: 0.96rem;
+  color: var(--ink-secondary);
+  line-height: 1.75;
+  max-width: 620px;
+}
+
+.hero-cta-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.hero-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  padding-top: 4px;
+}
+
+/* Hero Embedded Poster Carousel */
+.hero-news-ticker {
+  margin-top: auto;
+  flex: 1;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--border-radius-lg);
+  padding: 16px 18px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transition: border-color 0.2s ease;
   overflow: hidden;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0.04) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(10px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
-.hero-poster-bg {
+.hero-news-ticker:hover {
+  border-color: var(--primary-tint);
+}
+
+.ticker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ticker-badge-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ticker-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--primary-color);
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.16);
+  animation: liveBeacon 1.8s ease-out infinite;
+}
+
+.ticker-heading {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--dark-color);
+}
+
+.ticker-counter {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-sub);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.ticker-viewport {
+  flex: 1;
+  overflow: hidden;
+  width: 100%;
+  display: flex;
+}
+
+.ticker-track {
+  display: flex;
+  width: 100%;
+  transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.ticker-slide {
+  min-width: 100%;
+  width: 100%;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Custom Poster Banner inside Each Slide */
+.poster-banner {
+  position: relative;
+  min-height: 156px;
+  border-radius: 12px;
+  padding: 18px 22px;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  overflow: hidden;
+}
+
+.poster-teal {
+  background: linear-gradient(120deg, #0F766E 0%, #0D9488 55%, #14B8A6 100%);
+}
+
+.poster-sky {
+  background: linear-gradient(120deg, #0369A1 0%, #0284C7 55%, #0EA5E9 100%);
+}
+
+.poster-slate {
+  background: linear-gradient(120deg, #0F172A 0%, #1E293B 60%, #0F766E 100%);
+}
+
+.poster-emerald {
+  background: linear-gradient(120deg, #047857 0%, #059669 55%, #0D9488 100%);
+}
+
+.poster-bg-grid {
   position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 0.2;
+  inset: -16px;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.18) 1px, transparent 1px);
+  background-size: 16px 16px;
+  opacity: 0.55;
+  pointer-events: none;
+  animation: gridDrift 14s linear infinite;
 }
 
-.hero-poster-content {
-  text-align: center;
-  padding: 30px;
+.poster-glow-orb {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  filter: blur(2px);
+}
+
+.orb-a {
+  width: 180px;
+  height: 180px;
+  top: -70px;
+  right: 40px;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.22) 0%, transparent 70%);
+  animation: orbFloatA 6s ease-in-out infinite;
+}
+
+.orb-b {
+  width: 140px;
+  height: 140px;
+  bottom: -65px;
+  left: -30px;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.14) 0%, transparent 70%);
+  animation: orbFloatB 7.5s ease-in-out infinite;
+}
+
+.poster-sheen {
+  position: absolute;
+  top: 0;
+  left: -60%;
+  width: 45%;
+  height: 100%;
+  background: linear-gradient(
+    105deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.04) 35%,
+    rgba(255, 255, 255, 0.18) 50%,
+    rgba(255, 255, 255, 0.04) 65%,
+    transparent 100%
+  );
+  transform: skewX(-18deg);
+  pointer-events: none;
+  animation: posterSheen 4.8s ease-in-out infinite;
+}
+
+.poster-content {
   position: relative;
   z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 72%;
 }
 
-.hero-poster-icon-wrap {
-  margin-bottom: 14px;
+.poster-kicker,
+.poster-headline,
+.poster-subline,
+.poster-meta-tags {
+  opacity: 0.92;
+  transform: translateY(4px);
+  transition: opacity 0.4s ease, transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.hero-poster-icon-animated {
-  font-size: 56px;
-  display: inline-block;
-  animation: float-slow 3s ease-in-out infinite;
-  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.2));
+.ticker-slide.is-active .poster-kicker {
+  opacity: 1;
+  transform: translateY(0);
+  transition-delay: 0.04s;
 }
 
-/* Enhanced Section Title */
-.section-title-icon {
-  font-size: 22px;
+.ticker-slide.is-active .poster-headline {
+  opacity: 1;
+  transform: translateY(0);
+  transition-delay: 0.09s;
 }
 
-.more-arrow {
-  transition: transform 0.3s ease;
-  display: inline-block;
+.ticker-slide.is-active .poster-subline {
+  opacity: 1;
+  transform: translateY(0);
+  transition-delay: 0.14s;
 }
 
-.more-link:hover .more-arrow {
-  transform: translateX(3px);
+.ticker-slide.is-active .poster-meta-tags {
+  opacity: 1;
+  transform: translateY(0);
+  transition-delay: 0.19s;
 }
 
-/* Enhanced Info Cards */
-.info-card-enhanced {
-  background: white;
+.poster-svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.svg-breathe {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: svgBreathe 3.4s ease-in-out infinite;
+}
+
+.svg-spin-slow {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: svgSpin 18s linear infinite;
+}
+
+.svg-float-main {
+  animation: floatY 3.6s ease-in-out infinite;
+}
+
+.svg-float-pill {
+  animation: floatPillY 3s ease-in-out infinite reverse;
+}
+
+.svg-ecg-pulse {
+  stroke-dasharray: 90;
+  stroke-dashoffset: 0;
+  animation: ecgTrace 2.4s ease-in-out infinite;
+}
+
+@keyframes liveBeacon {
+  0% {
+    box-shadow: 0 0 0 0 rgba(15, 118, 110, 0.38);
+  }
+  70% {
+    box-shadow: 0 0 0 7px rgba(15, 118, 110, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(15, 118, 110, 0);
+  }
+}
+
+@keyframes gridDrift {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(16px, 16px, 0);
+  }
+}
+
+@keyframes orbFloatA {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-18px, 14px, 0) scale(1.08);
+  }
+}
+
+@keyframes orbFloatB {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(16px, -10px, 0) scale(1.06);
+  }
+}
+
+@keyframes posterSheen {
+  0%, 35% {
+    left: -65%;
+  }
+  65%, 100% {
+    left: 135%;
+  }
+}
+
+@keyframes svgBreathe {
+  0%, 100% {
+    transform: scale(0.95);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes svgSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes floatY {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes floatPillY {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes ecgTrace {
+  0% {
+    stroke-dashoffset: 90;
+  }
+  55%, 100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ticker-live-dot,
+  .poster-bg-grid,
+  .poster-glow-orb,
+  .poster-sheen,
+  .svg-breathe,
+  .svg-spin-slow,
+  .svg-float-main,
+  .svg-float-pill,
+  .svg-ecg-pulse {
+    animation: none;
+  }
+}
+
+.poster-kicker {
+  display: inline-flex;
+  width: fit-content;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.poster-headline {
+  margin: 0;
+  font-size: 1.24rem;
+  font-weight: 800;
+  line-height: 1.25;
+  color: #ffffff;
+}
+
+.poster-subline {
+  margin: 0;
+  font-size: 0.8rem;
+  color: rgba(255, 255, 255, 0.9);
+  line-height: 1.45;
+}
+
+.poster-meta-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.poster-chip {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.16);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.poster-art {
+  position: relative;
+  z-index: 1;
+  flex-shrink: 0;
+  width: 152px;
+  height: 118px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ticker-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.ticker-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.ticker-tag.teal {
+  background: var(--primary-soft);
+  color: var(--primary-color);
+}
+
+.ticker-tag.sky {
+  background: var(--info-soft);
+  color: var(--info-color);
+}
+
+.ticker-tag.amber {
+  background: var(--warning-soft);
+  color: var(--warning-color);
+}
+
+.ticker-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ticker-dots {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 4px;
+}
+
+.ticker-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  border: none;
+  padding: 0;
+  background: var(--border-color);
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.ticker-dot.active {
+  width: 18px;
+  background: var(--primary-color);
+}
+
+.ticker-arrow {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-page);
+  color: var(--text-sub);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: var(--transition-fast);
+}
+
+.ticker-arrow:hover {
+  border-color: var(--primary-color);
+  color: var(--primary-color);
+  background: var(--primary-soft);
+}
+
+.ticker-title {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--dark-color);
+  line-height: 1.35;
+}
+
+.ticker-desc {
+  margin: 0;
+  font-size: 0.83rem;
+  color: var(--text-sub);
+  line-height: 1.55;
+}
+
+.ticker-foot {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ticker-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.ticker-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--primary-color);
+  text-decoration: none;
+}
+
+.ticker-link:hover {
+  text-decoration: underline;
+}
+
+.metric-box {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
   border-radius: var(--border-radius);
-  padding: 24px;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.04);
-  transition: all 0.35s ease;
-  border: 1px solid #f1f5f9;
-  cursor: default;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
   position: relative;
   overflow: hidden;
+  transition: var(--transition);
 }
 
-.info-card-enhanced::after {
+.metric-box::after {
   content: '';
   position: absolute;
   top: 0;
@@ -805,160 +1809,216 @@ onUnmounted(() => {
   right: 0;
   height: 3px;
   background: linear-gradient(90deg, var(--primary-color), var(--secondary-color));
-  transform: scaleX(0);
-  transition: transform 0.4s ease;
+  opacity: 0;
+  transition: opacity 0.22s ease;
 }
 
-.info-card-enhanced:hover {
-  transform: translateY(-5px);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.1);
-  border-color: rgba(67, 97, 238, 0.12);
+.metric-box:hover {
+  transform: translateY(-4px);
+  border-color: var(--primary-tint);
+  box-shadow: var(--box-shadow-hover);
 }
 
-.info-card-enhanced:hover::after {
-  transform: scaleX(1);
+.metric-box:hover::after {
+  opacity: 1;
 }
 
-.info-card-icon-wrap {
-  width: 48px;
-  height: 48px;
-  border-radius: 14px;
+.metric-val {
+  font-size: 1.5rem;
+  font-weight: 800;
+  color: var(--dark-color);
+  line-height: 1.2;
+}
+
+.metric-val.teal { color: var(--primary-color); }
+.metric-val.green { color: var(--success-color); }
+
+.metric-box span {
+  font-size: 0.78rem;
+  color: var(--gray-color);
+}
+
+/* Auth Card */
+.auth-card {
+  background: var(--bg-card);
+  border-radius: var(--border-radius-lg);
+  border: 1px solid var(--border-color);
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.08);
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  transition: var(--transition);
+}
+
+.auth-card:hover,
+.auth-card:focus-within {
+  border-color: var(--primary-tint);
+  box-shadow: 0 20px 48px rgba(15, 118, 110, 0.11), 0 6px 16px rgba(15, 23, 42, 0.05);
+}
+
+.auth-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.auth-card-head h2 {
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: var(--dark-color);
+  margin: 0 0 3px;
+}
+
+.auth-card-head p {
+  font-size: 0.78rem;
+  color: var(--gray-light);
+  margin: 0;
+}
+
+.auth-head-badge {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: var(--primary-soft);
+  color: var(--primary-color);
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-bottom: 16px;
-  transition: transform 0.3s ease;
+  flex-shrink: 0;
 }
 
-.info-card-enhanced:hover .info-card-icon-wrap {
-  transform: scale(1.1);
+.auth-segmented {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  background: var(--bg-subtle);
+  border-radius: 10px;
 }
 
-.info-card-icon-wrap.blue {
-  background: linear-gradient(135deg, #eff6ff, #dbeafe);
-}
-
-.info-card-icon-wrap.green {
-  background: linear-gradient(135deg, #f0fdf4, #dcfce7);
-}
-
-.info-card-icon-wrap.purple {
-  background: linear-gradient(135deg, #faf5ff, #f3e8ff);
-}
-
-.info-card-icon-wrap.pink {
-  background: linear-gradient(135deg, #fdf2f8, #fce7f3);
-}
-
-.info-card-enhanced h3 {
-  font-size: 1rem;
-  font-weight: 700;
-  color: var(--dark-color);
-  margin-bottom: 8px;
-}
-
-.info-card-enhanced p {
-  font-size: 0.85rem;
-  color: var(--gray-color);
-  line-height: 1.7;
-}
-
-/* Enhanced Login Card */
-.login-card-enhanced {
-  background: white;
-  border-radius: var(--border-radius-lg);
-  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.08);
-  overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.3);
-}
-
-.login-card-header-enhanced {
-  background: linear-gradient(135deg, #1e1b4b, #3730a3, #4361ee);
-  padding: 28px;
-  text-align: center;
-  position: relative;
-  overflow: hidden;
-}
-
-.login-card-header-enhanced::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(circle at 30% 60%, rgba(76, 201, 240, 0.15) 0%, transparent 50%),
-  radial-gradient(circle at 70% 30%, rgba(114, 9, 183, 0.1) 0%, transparent 50%);
-  pointer-events: none;
-}
-
-.login-header-icon {
-  margin-bottom: 12px;
-  display: flex;
-  justify-content: center;
-  position: relative;
-  z-index: 1;
-  opacity: 0.35;
-}
-
-.login-card-header-enhanced h2 {
-  color: white;
-  font-size: 1.3rem;
-  font-weight: 700;
-  margin: 0;
-  position: relative;
-  z-index: 1;
-}
-
-.login-card-header-enhanced p {
-  color: rgba(255, 255, 255, 0.65);
-  font-size: 0.86rem;
-  margin-top: 6px;
-  position: relative;
-  z-index: 1;
-}
-
-.login-tabs-enhanced {
-  display: flex;
-  border-bottom: 2px solid #e2e8f0;
-  background: #fafbfc;
-}
-
-.login-tab-enhanced {
-  flex: 1;
-  padding: 14px 8px;
-  text-align: center;
-  cursor: pointer;
-  font-size: 0.88rem;
-  font-weight: 600;
-  color: var(--gray-color);
-  border-bottom: 3px solid transparent;
-  transition: all 0.25s ease;
+.seg-btn {
+  height: 36px;
+  border: none;
+  border-radius: 8px;
   background: transparent;
-  border-top: none;
-  border-left: none;
-  border-right: none;
+  color: var(--gray-color);
+  font-size: 0.85rem;
+  font-weight: 500;
   font-family: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: var(--transition-fast);
 }
 
-.login-tab-enhanced:hover {
-  color: var(--primary-color);
-  background: rgba(67, 97, 238, 0.03);
-}
-
-.login-tab-enhanced.active {
-  color: var(--primary-color);
-  border-bottom-color: var(--primary-color);
-  background: linear-gradient(to bottom, rgba(67, 97, 238, 0.04), transparent);
-}
-
-.form-group-enhanced {
-  margin-bottom: 18px;
-}
-
-.form-group-enhanced label {
-  display: block;
-  margin-bottom: 6px;
-  font-weight: 600;
+.seg-btn.active {
+  background: var(--bg-card);
   color: var(--dark-color);
-  font-size: 0.86rem;
+  font-weight: 600;
+  box-shadow: var(--box-shadow-sm);
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+
+.login-trust-panel {
+  margin-top: auto;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.trust-panel-head {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
+}
+
+.trust-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.trust-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--bg-page);
+  border: 1px solid var(--border-subtle);
+  transition: var(--transition-fast);
+}
+
+.trust-item:hover {
+  background: var(--primary-soft);
+  border-color: var(--primary-tint);
+  transform: translateX(4px);
+}
+
+.trust-icon {
+  color: var(--primary-color);
+  margin-top: 2px;
+  flex-shrink: 0;
+  transition: transform 0.2s ease;
+}
+
+.trust-item:hover .trust-icon {
+  transform: scale(1.12);
+}
+
+.trust-item strong {
+  display: block;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-main);
+  margin-bottom: 1px;
+}
+
+.trust-item span {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.auth-form .form-group {
+  margin-bottom: 12px;
+}
+
+.email-domain-hints {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.domain-chip {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-page);
+  color: var(--text-sub);
+  font-size: 0.74rem;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.domain-chip:hover {
+  border-color: var(--primary-color);
+  background: var(--primary-soft);
+  color: var(--primary-color);
 }
 
 .input-icon-wrap {
@@ -967,71 +2027,32 @@ onUnmounted(() => {
 
 .input-icon {
   position: absolute;
-  left: 14px;
+  left: 12px;
   top: 50%;
   transform: translateY(-50%);
-  font-size: 15px;
-  z-index: 1;
+  color: var(--gray-light);
   pointer-events: none;
 }
 
 .input-icon-wrap .form-control {
-  padding-left: 40px;
+  padding-left: 36px;
 }
 
-.login-divider-enhanced {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 0 28px 16px;
+.input-has-right {
+  padding-right: 38px;
+}
+
+.input-toggle-eye {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: none;
+  background: transparent;
   color: var(--gray-light);
-  font-size: 0.8rem;
-}
-
-.login-divider-enhanced::before,
-.login-divider-enhanced::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: #e2e8f0;
-}
-
-.login-card-admin-link {
-  text-align: center;
-  padding: 0 28px 22px;
-}
-
-.login-card-admin-link a {
+  cursor: pointer;
+  padding: 4px;
   display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--gray-color);
-  text-decoration: none;
-  font-size: 0.85rem;
-  transition: all 0.3s ease;
-  padding: 8px 20px;
-  border-radius: 50px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-}
-
-.login-card-admin-link a:hover {
-  color: var(--primary-color);
-  border-color: var(--primary-color);
-  background: white;
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(67, 97, 238, 0.1);
-}
-
-.label-required {
-  color: #e53e3e;
-  margin-left: 2px;
-}
-
-.label-optional {
-  color: var(--gray-light);
-  font-weight: 400;
-  font-size: 0.78rem;
 }
 
 .label-row {
@@ -1047,7 +2068,7 @@ onUnmounted(() => {
   padding: 0;
   color: var(--primary-color);
   font-family: inherit;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-weight: 600;
   cursor: pointer;
 }
@@ -1056,14 +2077,79 @@ onUnmounted(() => {
   text-decoration: underline;
 }
 
-.auth-quick-links {
-  margin-top: 12px;
-  text-align: center;
-  font-size: 0.84rem;
-  color: var(--gray-color);
+.code-row {
   display: flex;
-  justify-content: center;
-  gap: 6px;
+  gap: 8px;
+}
+
+.code-row .form-control {
+  flex: 1;
+  min-width: 0;
+  letter-spacing: 1px;
+}
+
+.btn-code {
+  min-width: 110px;
+  padding: 0 12px;
+  border: 1px solid var(--primary-tint);
+  border-radius: var(--border-radius-sm);
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: var(--transition-fast);
+}
+
+.btn-code:hover:not(:disabled) {
+  background: var(--primary-color);
+  color: #FFFFFF;
+}
+
+.btn-code:disabled {
+  background: var(--bg-subtle);
+  border-color: var(--border-color);
+  color: var(--gray-light);
+  cursor: not-allowed;
+}
+
+.code-tip {
+  margin: 5px 0 0;
+  font-size: 0.74rem;
+  color: var(--gray-light);
+}
+
+.auth-submit-btn {
+  width: 100%;
+  height: 44px;
+  margin-top: 4px;
+}
+
+.auth-card-foot {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.75rem;
+  color: var(--gray-light);
+}
+
+.security-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--gray-color);
+}
+
+.switch-tip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .turnstile-box {
@@ -1071,77 +2157,166 @@ onUnmounted(() => {
   justify-content: center;
 }
 
-/* 邮箱验证码行 */
-.code-row {
-  display: flex;
-  align-items: stretch;
-  gap: 10px;
+/* Home Sections */
+.home-section {
+  margin-bottom: 36px;
 }
 
-.code-row .form-control {
-  flex: 1 1 auto;
-  min-width: 0;
-  letter-spacing: 2px;
-}
-
-.btn-code {
-  flex: 0 0 auto;
-  min-width: 118px;
-  padding: 0 14px;
-  border: 1.5px solid var(--primary-color);
-  border-radius: var(--border-radius-sm, 8px);
-  background: rgba(67, 97, 238, 0.06);
-  color: var(--primary-color);
-  font-family: inherit;
-  font-size: 0.84rem;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: all 0.25s ease;
-}
-
-.btn-code:hover:not(:disabled) {
-  background: var(--primary-color);
-  color: #fff;
-  box-shadow: 0 4px 14px rgba(67, 97, 238, 0.28);
-}
-
-.btn-code:disabled {
-  border-color: #e2e8f0;
-  background: #f8fafc;
-  color: var(--gray-light);
-  cursor: not-allowed;
-}
-
-.code-tip {
-  margin: 6px 0 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--gray-light);
-}
-
-.register-hint {
-  margin: -2px 0 14px;
-  padding: 8px 12px;
+.section-icon-badge {
+  width: 32px;
+  height: 32px;
   border-radius: 8px;
-  background: rgba(67, 97, 238, 0.05);
-  border-left: 3px solid var(--primary-color);
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--gray-color);
+  background: var(--primary-soft);
+  color: var(--primary-color);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
-textarea.form-control {
-  font-family: inherit;
-  padding-top: 10px;
+.services-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 18px;
 }
 
-@media (max-width: 768px) {
-  .hero-poster {
-    flex: none;
-    width: 100%;
-    max-width: 340px;
-    height: 240px;
+.service-card {
+  position: relative;
+  overflow: hidden;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--border-radius-lg);
+  padding: 22px;
+  box-shadow: var(--box-shadow);
+  transition: var(--transition);
+}
+
+.service-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: linear-gradient(90deg, var(--primary-color), var(--secondary-color));
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.service-card:hover {
+  transform: translateY(-5px);
+  border-color: var(--primary-tint);
+  box-shadow: var(--box-shadow-hover);
+}
+
+.service-card:hover::before {
+  transform: scaleX(1);
+}
+
+.service-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 14px;
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s ease;
+}
+
+.service-card:hover .service-icon {
+  transform: scale(1.08) translateY(-2px);
+  box-shadow: 0 6px 14px rgba(15, 118, 110, 0.14);
+}
+
+.service-icon.teal { background: var(--primary-soft); color: var(--primary-color); }
+.service-icon.sky { background: var(--info-soft); color: var(--info-color); }
+.service-icon.green { background: var(--success-soft); color: var(--success-color); }
+.service-icon.amber { background: var(--warning-soft); color: var(--warning-color); }
+
+.service-card h3 {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--dark-color);
+  margin-bottom: 6px;
+  transition: color 0.2s ease;
+}
+
+.service-card:hover h3 {
+  color: var(--primary-color);
+}
+
+.service-card p {
+  font-size: 0.84rem;
+  color: var(--ink-secondary);
+  line-height: 1.65;
+  margin: 0;
+}
+
+/* Forgot Password Box */
+.forgot-info-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-tint);
+  border-radius: var(--border-radius-sm);
+  color: var(--primary-dark);
+  font-size: 0.8rem;
+  line-height: 1.55;
+  margin-bottom: 16px;
+}
+
+.forgot-info-box p {
+  margin: 0;
+}
+
+.forgot-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+@media (max-width: 1040px) {
+  .hero-inner {
+    grid-template-columns: 1fr;
+    gap: 32px;
+  }
+
+  .services-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .hero-workspace {
+    padding: 28px 0 32px;
+  }
+
+  .hero-inner {
+    padding: 0 16px;
+  }
+
+  .hero-left h1 {
+    font-size: 1.75rem;
+  }
+
+  .hero-metrics,
+  .services-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .poster-banner {
+    padding: 16px;
+  }
+
+  .poster-content {
+    max-width: 100%;
+  }
+
+  .poster-art {
+    display: none;
   }
 }
 </style>

@@ -1,76 +1,88 @@
 <template>
-  <div class="vaccine-card-modern stagger-enter" :style="{ animationDelay: `${staggerIndex * 0.06}s` }">
+  <article class="vaccine-card-modern">
+    <!-- Top: Category + Technique & Stock Pill -->
     <div class="vaccine-card-header">
       <div class="badge-group">
         <span v-if="vaccine.category" class="vaccine-badge category">{{ vaccine.category }}</span>
         <span v-if="vaccine.technique" class="vaccine-badge technique">{{ vaccine.technique }}</span>
-        <span v-if="vaccine.targetDisease" class="vaccine-badge disease">{{ vaccine.targetDisease }}</span>
       </div>
-      <div v-if="vaccine.price != null" class="price-tag">
-        ¥{{ Number(vaccine.price).toFixed(0) }}
-      </div>
-      <div class="stock-indicator" :class="stockClass" :title="stockText">
-        <span class="status-dot" :class="stockDotClass"></span>
+      <div class="stock-pill" :class="stockClass">
+        <span class="stock-dot" :class="stockClass"></span>
+        <span>{{ stockText }} · {{ vaccine.stockQuantity }}剂</span>
       </div>
     </div>
+
+    <!-- Specimen Visual Strip (matches OpenPencil Card/Vaccine) -->
+    <router-link :to="`/vaccines/${vaccine.id}`" class="specimen-strip" :class="tintTheme">
+      <div class="specimen-info">
+        <span class="specimen-eyebrow">预防适应症</span>
+        <p class="specimen-disease">{{ vaccine.targetDisease || vaccine.category || '免疫预防接种' }}</p>
+        <span v-if="vaccine.scheduleInfo" class="specimen-schedule">{{ truncate(vaccine.scheduleInfo, 26) }}</span>
+      </div>
+      <div class="specimen-media">
+        <img v-if="vaccine.imageUrl" :src="vaccine.imageUrl" :alt="vaccine.name" class="vaccine-image" />
+        <div v-else class="specimen-icon-box">
+          <ShieldCheck v-if="illustrationType === 'shield'" :size="26" />
+          <HeartPulse v-else-if="illustrationType === 'capsule'" :size="26" />
+          <Syringe v-else :size="26" />
+        </div>
+      </div>
+    </router-link>
+
+    <!-- Title & Brand -->
     <div class="vaccine-card-body">
-      <div class="vaccine-illustration-area">
-        <img v-if="vaccine.imageUrl" :src="vaccine.imageUrl" :alt="vaccine.name" class="vaccine-image"/>
-        <MedicalIllustration v-else :type="illustrationType" size="sm"/>
-      </div>
-      <h3>{{ vaccine.name || '未知疫苗' }}</h3>
+      <router-link :to="`/vaccines/${vaccine.id}`" class="vaccine-title-link">
+        <h3>{{ vaccine.name || '未知疫苗' }}</h3>
+      </router-link>
       <div class="brand">
-        {{ vaccine.brand ? '品牌：' + vaccine.brand : '' }}{{ vaccine.manufacturer ? ' | ' + vaccine.manufacturer : '' }}
+        {{ [vaccine.brand, vaccine.manufacturer].filter(Boolean).join(' · ') || '正规医疗认证疫苗' }}
       </div>
-      <div class="spec-grid">
-        <div v-if="vaccine.dosage" class="spec-item">
-          <span class="spec-icon">💊</span>
-          <span class="label">剂量</span> {{ vaccine.dosage }}
+
+      <!-- 3-Column Spec Strip -->
+      <div class="spec-strip">
+        <div class="spec-chip">
+          <span class="spec-label"><Pill :size="12" /> 剂量</span>
+          <strong class="spec-val">{{ vaccine.dosage || '标准剂量' }}</strong>
         </div>
-        <div v-if="vaccine.technique" class="spec-item">
-          <span class="spec-icon">🔬</span>
-          <span class="label">工艺</span> {{ vaccine.technique }}
+        <div class="spec-chip">
+          <span class="spec-label"><ClipboardList :size="12" /> 剂次</span>
+          <strong class="spec-val">{{ vaccine.dosesRequired ? `共 ${vaccine.dosesRequired} 剂` : '按需接种' }}</strong>
         </div>
-        <div v-if="vaccine.dosesRequired" class="spec-item">
-          <span class="spec-icon">📋</span>
-          <span class="label">剂次</span> {{ vaccine.dosesRequired }}剂
-        </div>
-        <div v-if="vaccine.ageRange" class="spec-item">
-          <span class="spec-icon">👥</span>
-          <span class="label">适用</span> {{ vaccine.ageRange }}
+        <div class="spec-chip">
+          <span class="spec-label"><Users :size="12" /> 适用</span>
+          <strong class="spec-val">{{ vaccine.ageRange || '全年龄段' }}</strong>
         </div>
       </div>
-      <div v-if="vaccine.description" class="description">{{ vaccine.description }}</div>
     </div>
+
+    <!-- Footer: Price & Dual Action -->
     <div class="vaccine-card-footer">
-      <div>
-        <div class="stock-info">
-          <span :class="stockClass">
-            <span class="stock-icon">{{ stockIcon }}</span>
-            {{ stockText }}
-          </span>
-          <span class="stock-count">库存 {{ vaccine.stockQuantity }} 剂</span>
-        </div>
-        <div v-if="vaccine.scheduleInfo" class="schedule-hint">
-          🕐 {{ truncate(vaccine.scheduleInfo, 24) }}
-        </div>
+      <div class="price-block">
+        <span class="price-label">参考费用</span>
+        <span class="price-value" :class="{ free: isFree }">
+          {{ isFree ? '免费' : `¥${Number(vaccine.price).toFixed(0)}` }}
+        </span>
       </div>
-      <button
+      <div class="card-actions">
+        <router-link :to="`/vaccines/${vaccine.id}`" class="btn btn-outline btn-small">
+          详情
+        </router-link>
+        <button
           :disabled="!canBook"
-          class="btn-book btn-shimmer"
-          :class="{ 'btn-book-disabled': !canBook }"
+          class="btn btn-small"
           @click="$emit('book', vaccine)"
-      >
-        <span class="btn-book-text">{{ canBook ? '立即预约' : '已缺货' }}</span>
-        <span v-if="canBook" class="btn-book-arrow">→</span>
-      </button>
+        >
+          <span>{{ canBook ? '立即预约' : '已缺货' }}</span>
+          <ArrowRight v-if="canBook" :size="14" />
+        </button>
+      </div>
     </div>
-  </div>
+  </article>
 </template>
 
 <script setup>
 import {computed} from 'vue'
-import MedicalIllustration from './MedicalIllustration.vue'
+import {ArrowRight, ClipboardList, HeartPulse, Pill, ShieldCheck, Syringe, Users} from 'lucide-vue-next'
 
 const props = defineProps({
   vaccine: { type: Object, required: true },
@@ -80,45 +92,52 @@ const props = defineProps({
 defineEmits(['book'])
 
 const canBook = computed(() => props.vaccine.stockQuantity > 0 && props.vaccine.available !== false)
+const isFree = computed(() => props.vaccine.price == null || Number(props.vaccine.price) === 0)
+
 const stockClass = computed(() =>
   props.vaccine.stockQuantity > 50 ? 'in-stock' : props.vaccine.stockQuantity > 0 ? 'low-stock' : 'out-of-stock'
 )
-const stockDotClass = computed(() =>
-    props.vaccine.stockQuantity > 50 ? 'online' : props.vaccine.stockQuantity > 0 ? 'warning' : 'offline'
-)
+
 const stockText = computed(() =>
   props.vaccine.stockQuantity > 50 ? '库存充足' : props.vaccine.stockQuantity > 0 ? '库存紧张' : '已缺货'
-)
-const stockIcon = computed(() =>
-    props.vaccine.stockQuantity > 50 ? '✅' : props.vaccine.stockQuantity > 0 ? '⚠️' : '❌'
 )
 
 const illustrationType = computed(() => {
   const cat = (props.vaccine.category || '').toLowerCase()
   const name = (props.vaccine.name || '').toLowerCase()
-  if (cat.includes('新冠') || name.includes('新冠')) return 'syringe'
   if (cat.includes('流感') || name.includes('流感')) return 'capsule'
-  if (cat.includes('儿童') || name.includes('儿童')) return 'doctor'
   if (cat.includes('hpv') || name.includes('hpv')) return 'shield'
-  return 'vaccine'
+  return 'syringe'
+})
+
+const tintTheme = computed(() => {
+  if (!canBook.value) return 'tint-muted'
+  const cat = (props.vaccine.category || '').toLowerCase()
+  if (cat.includes('hpv')) return 'tint-sky'
+  if (cat.includes('带状疱疹')) return 'tint-amber'
+  if (cat.includes('儿童') || cat.includes('卡介')) return 'tint-green'
+  return 'tint-teal'
 })
 
 function truncate(text, len) {
+  if (!text) return ''
   return text.length > len ? text.substring(0, len) + '...' : text
 }
 </script>
 
 <style scoped>
 .vaccine-card-modern {
-  background: white;
-  border-radius: var(--border-radius-lg);
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.06);
-  border: 1px solid #f1f5f9;
+  position: relative;
   overflow: hidden;
-  transition: all 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+  background: var(--bg-card);
+  border-radius: var(--border-radius-lg);
+  border: 1px solid var(--border-color);
+  box-shadow: var(--box-shadow);
+  padding: 18px 20px;
   display: flex;
   flex-direction: column;
-  position: relative;
+  gap: 14px;
+  transition: var(--transition);
 }
 
 .vaccine-card-modern::before {
@@ -128,16 +147,16 @@ function truncate(text, len) {
   left: 0;
   right: 0;
   height: 3px;
-  background: linear-gradient(90deg, var(--primary-color), var(--secondary-color), var(--success-color));
+  background: linear-gradient(90deg, var(--primary-color), var(--secondary-color));
   transform: scaleX(0);
-  transition: transform 0.4s ease;
-  z-index: 1;
+  transform-origin: left;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .vaccine-card-modern:hover {
-  transform: translateY(-6px);
-  box-shadow: 0 20px 50px rgba(67, 97, 238, 0.12);
-  border-color: rgba(67, 97, 238, 0.15);
+  transform: translateY(-5px);
+  box-shadow: var(--box-shadow-hover);
+  border-color: #99F6E4;
 }
 
 .vaccine-card-modern:hover::before {
@@ -145,273 +164,237 @@ function truncate(text, len) {
 }
 
 .vaccine-card-header {
-  padding: 16px 20px 8px;
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
-  gap: 10px;
+  align-items: center;
+  gap: 8px;
 }
 
 .badge-group {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+  min-width: 0;
 }
 
-.vaccine-badge {
+.stock-pill {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 4px 12px;
-  border-radius: 50px;
-  font-size: 0.73rem;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.74rem;
   font-weight: 600;
   white-space: nowrap;
-  letter-spacing: 0.01em;
-}
-
-.vaccine-badge.category {
-  background: linear-gradient(135deg, #667eea, #764ba2);
-  color: white;
-  box-shadow: 0 2px 8px rgba(102, 126, 234, 0.3);
-}
-
-.vaccine-badge.technique {
-  background: #eff6ff;
-  color: #2563eb;
-  border: 1px solid #bfdbfe;
-}
-
-.vaccine-badge.dosage {
-  background: #f0fdf4;
-  color: #16a34a;
-  border: 1px solid #bbf7d0;
-}
-
-.vaccine-badge.disease {
-  background: #fef2f2;
-  color: #dc2626;
-  border: 1px solid #fecaca;
-}
-
-.price-tag {
-  background: linear-gradient(135deg, #fef3c7, #fde68a);
-  color: #92400e;
-  font-weight: 700;
-  font-size: 0.85rem;
-  padding: 4px 12px;
-  border-radius: 50px;
-  white-space: nowrap;
-  border: 1px solid #fcd34d;
-}
-
-.stock-indicator {
   flex-shrink: 0;
-  padding: 4px;
 }
 
-.vaccine-card-body {
-  padding: 0 20px 12px;
-  flex: 1;
+.stock-pill.in-stock { background: var(--success-soft); color: var(--success-color); }
+.stock-pill.low-stock { background: var(--warning-soft); color: var(--warning-color); }
+.stock-pill.out-of-stock { background: var(--danger-soft); color: var(--danger-color); }
+
+.stock-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
 }
 
-.vaccine-illustration-area {
-  display: flex;
-  justify-content: center;
-  margin-bottom: 12px;
-  padding: 8px 0;
-  opacity: 0.5;
-  transition: opacity 0.3s ease;
+.stock-dot.in-stock {
+  background: var(--success-color);
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.16);
 }
+.stock-dot.low-stock { background: var(--warning-color); }
+.stock-dot.out-of-stock { background: var(--danger-color); }
 
-.vaccine-image {
-  width: 100%;
-  height: 160px;
-  object-fit: cover;
-  border-radius: 10px;
-  opacity: 1;
-}
-
-.vaccine-card-modern:hover .vaccine-illustration-area {
-  opacity: 0.8;
-}
-
-.vaccine-illustration-area :deep(svg) {
-  width: 80px;
-  height: auto;
-  transition: transform 0.4s ease;
-}
-
-.vaccine-card-modern:hover .vaccine-illustration-area :deep(svg) {
-  transform: scale(1.08);
-}
-
-.vaccine-card-body h3 {
-  font-size: 1.08rem;
-  font-weight: 700;
-  color: var(--dark-color);
-  margin-bottom: 4px;
-  line-height: 1.4;
-  transition: color 0.3s ease;
-}
-
-.vaccine-card-modern:hover .vaccine-card-body h3 {
-  color: var(--primary-color);
-}
-
-.brand {
-  font-size: 0.82rem;
-  color: var(--gray-color);
-  margin-bottom: 12px;
-}
-
-.spec-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 7px 14px;
-  margin-bottom: 10px;
-}
-
-.spec-item {
+.specimen-strip {
   display: flex;
   align-items: center;
-  gap: 5px;
-  font-size: 0.8rem;
-  color: var(--gray-color);
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: var(--border-radius);
+  text-decoration: none;
+  min-height: 102px;
+  border: 1px solid transparent;
+  transition: var(--transition);
 }
 
-.spec-icon {
-  font-size: 13px;
-  flex-shrink: 0;
+.specimen-strip.tint-teal { background: linear-gradient(135deg, #F0FDFA 0%, #CCFBF1 100%); border-color: #99F6E4; color: #0F766E; }
+.specimen-strip.tint-sky { background: linear-gradient(135deg, #F0F9FF 0%, #E0F2FE 100%); border-color: #BAE6FD; color: #0284C7; }
+.specimen-strip.tint-amber { background: linear-gradient(135deg, #FFFBEB 0%, #FEF3C7 100%); border-color: #FDE68A; color: #B45309; }
+.specimen-strip.tint-green { background: linear-gradient(135deg, #F0FDF4 0%, #DCFCE7 100%); border-color: #BBF7D0; color: #15803D; }
+.specimen-strip.tint-muted { background: #F1F5F9; border-color: #E2E8F0; color: #64748B; }
+
+.specimen-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 
-.spec-item .label {
-  color: var(--gray-light);
-  flex-shrink: 0;
-  font-size: 0.75rem;
+.specimen-eyebrow {
+  font-size: 0.72rem;
+  font-weight: 600;
 }
 
-.description {
-  font-size: 0.83rem;
-  color: var(--gray-color);
-  line-height: 1.6;
+.specimen-disease {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--dark-color);
+  margin: 0;
+  line-height: 1.4;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  margin-top: 8px;
-  padding-top: 10px;
-  border-top: 1px solid #f1f5f9;
 }
 
-.vaccine-card-footer {
-  padding: 14px 20px;
-  border-top: 1px solid #f1f5f9;
+.specimen-schedule {
+  font-size: 0.74rem;
+  color: var(--gray-color);
+}
+
+.specimen-media {
+  flex-shrink: 0;
+}
+
+.specimen-icon-box {
+  width: 54px;
+  height: 54px;
+  border-radius: 14px;
+  background: #FFFFFF;
+  border: 1px solid rgba(15, 23, 42, 0.06);
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  background: linear-gradient(180deg, #fafbfc, #f8fafc);
+  justify-content: center;
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s ease;
 }
 
-.stock-info {
+.vaccine-image {
+  width: 64px;
+  height: 64px;
+  border-radius: 12px;
+  object-fit: cover;
+  border: 1px solid #FFFFFF;
+  background: #FFFFFF;
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.vaccine-card-modern:hover .specimen-icon-box {
+  transform: scale(1.08) rotate(-3deg);
+  box-shadow: 0 6px 14px rgba(15, 118, 110, 0.14);
+}
+
+.vaccine-card-modern:hover .vaccine-image {
+  transform: scale(1.06);
+}
+
+.vaccine-card-body {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 10px;
+  flex: 1;
 }
 
-.stock-info .in-stock {
-  color: #16a34a;
-  font-weight: 600;
-  font-size: 0.84rem;
-  display: flex;
-  align-items: center;
-  gap: 4px;
+.vaccine-title-link {
+  text-decoration: none;
+  color: inherit;
 }
 
-.stock-info .low-stock {
-  color: #f59e0b;
-  font-weight: 600;
-  font-size: 0.84rem;
-  display: flex;
-  align-items: center;
-  gap: 4px;
+.vaccine-title-link:hover h3 {
+  color: var(--primary-color);
 }
 
-.stock-info .out-of-stock {
-  color: #dc2626;
-  font-weight: 600;
-  font-size: 0.84rem;
-  display: flex;
-  align-items: center;
-  gap: 4px;
+.vaccine-card-body h3 {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--dark-color);
+  line-height: 1.4;
+  margin: 0;
+  transition: color 0.15s ease;
 }
 
-.stock-icon {
-  font-size: 14px;
-}
-
-.stock-count {
-  font-size: 0.75rem;
+.brand {
+  font-size: 0.78rem;
   color: var(--gray-light);
-}
-
-.schedule-hint {
-  font-size: 0.76rem;
-  color: var(--gray-light);
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 4px;
-}
-
-.btn-book {
-  padding: 9px 22px;
-  border-radius: 50px;
-  border: none;
-  background: linear-gradient(135deg, var(--primary-color), var(--secondary-color));
-  color: white;
-  font-weight: 600;
-  font-size: 0.85rem;
-  cursor: pointer;
-  transition: all 0.3s ease;
-  font-family: inherit;
-  box-shadow: 0 4px 15px rgba(67, 97, 238, 0.25);
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.btn-book:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 25px rgba(67, 97, 238, 0.4);
+.spec-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
 }
 
-.btn-book:active {
-  transform: translateY(0);
+.spec-chip {
+  background: var(--bg-page);
+  border-radius: var(--border-radius-sm);
+  padding: 7px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  transition: background 0.2s ease;
 }
 
-.btn-book-disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-  filter: grayscale(0.3);
+.vaccine-card-modern:hover .spec-chip {
+  background: var(--primary-soft);
 }
 
-.btn-book-disabled:hover {
-  transform: none;
+.spec-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  color: var(--gray-light);
 }
 
-.btn-book-arrow {
-  font-size: 16px;
-  transition: transform 0.3s ease;
+.spec-val {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--dark-color);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.btn-book:hover .btn-book-arrow {
-  transform: translateX(3px);
+.vaccine-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
 }
 
-.btn-book-text {
-  position: relative;
-  z-index: 1;
+.price-block {
+  display: flex;
+  flex-direction: column;
+}
+
+.price-label {
+  font-size: 0.7rem;
+  color: var(--gray-light);
+}
+
+.price-value {
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: var(--dark-color);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.price-value.free {
+  color: var(--success-color);
+}
+
+.card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 </style>

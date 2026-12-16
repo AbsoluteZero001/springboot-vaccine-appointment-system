@@ -1,680 +1,894 @@
 <template>
-  <div>
-    <SiteHeader active-nav="/admin/users" />
+  <AdminLayout title="用户管理">
+    <template #actions>
+      <div class="topbar-search">
+        <Search :size="15" class="search-icon" />
+        <input
+          v-model.trim="searchQuery"
+          type="text"
+          class="topbar-search-input"
+          placeholder="搜索姓名、用户名、手机或邮箱..."
+        />
+        <button
+          v-if="searchQuery"
+          type="button"
+          class="search-clear"
+          aria-label="清空"
+          @click="searchQuery = ''"
+        >
+          <X :size="14" />
+        </button>
+      </div>
+      <button type="button" class="btn btn-outline btn-sm" @click="loadUsers">刷新列表</button>
+    </template>
 
-    <div class="container">
-      <ModalMessage ref="alertRef"/>
+    <LoadingOverlay :message="loadingMsg" />
+    <ModalMessage ref="modalRef" />
 
-      <!-- Page Banner -->
-      <div class="dashboard-banner-enhanced">
-        <div class="banner-bg-decoration">
-          <div class="banner-circle c1"></div>
-          <div class="banner-circle c2"></div>
-          <div class="banner-circle c3"></div>
-        </div>
-        <div class="banner-content">
-          <div class="banner-text">
-            <h2>👥 用户管理</h2>
-            <p class="banner-subtitle">用户名片 — 查看用户信息、实名状态、预约记录</p>
-          </div>
-          <div class="banner-stats">
-            <div class="banner-stat-card">
-              <span style="font-size:24px;">👤</span>
-              <div class="banner-stat-info">
-                <h3>{{ users.length }}</h3>
-                <p>注册用户</p>
-              </div>
-            </div>
-            <div class="banner-stat-card">
-              <span style="font-size:24px;">✅</span>
-              <div class="banner-stat-info">
-                <h3>{{ verifiedCount }}</h3>
-                <p>已实名</p>
-              </div>
-            </div>
-            <div class="banner-stat-card">
-              <span style="font-size:24px;">✉️</span>
-              <div class="banner-stat-info">
-                <h3>{{ emailVerifiedCount }}</h3>
-                <p>邮箱已验证</p>
-              </div>
-            </div>
-          </div>
+    <!-- KPI Row -->
+    <section class="summary-grid">
+      <div class="summary-card">
+        <div class="summary-icon icon-teal"><Users :size="18" /></div>
+        <div>
+          <div class="summary-label">注册用户总数</div>
+          <div class="summary-value tabular-nums">{{ users.length }}</div>
         </div>
       </div>
 
-      <!-- Search -->
-      <div style="margin-bottom:20px;">
-        <input v-model="searchQuery" class="form-control" placeholder="🔍 搜索用户名、邮箱、昵称、姓名、手机号或身份证号..."
-               type="text" style="max-width:520px;"/>
-      </div>
-
-      <!-- Business Card Grid -->
-      <div v-if="filteredUsers.length" class="card-grid">
-        <div v-for="user in filteredUsers" :key="user.id" class="business-card" @click="selectedUser = user">
-          <div class="bc-header">
-            <div class="bc-avatar" :style="user.avatarUrl ? `background-image:url(${user.avatarUrl})` : ''">
-              <span v-if="!user.avatarUrl"
-                    class="bc-avatar-initial">{{
-                  (user.realName || user.nickname || user.username)[0].toUpperCase()
-                }}</span>
-            </div>
-            <div class="bc-name-section">
-              <div class="bc-nickname">{{ user.realName || user.nickname || user.username }}</div>
-              <div class="bc-username">@{{ user.username }}</div>
-            </div>
-            <div class="bc-verified" :class="user.isVerified ? 'verified' : 'unverified'">
-              {{ user.isVerified ? '✓ 已实名' : '未实名' }}
-            </div>
-          </div>
-          <div class="bc-body">
-            <div class="bc-info-row" v-if="user.realName">
-              <span class="bc-label">姓名</span>
-              <span class="bc-value bc-realname">{{ user.realName }}</span>
-            </div>
-            <div class="bc-info-row" v-if="user.idCard">
-              <span class="bc-label">身份证</span>
-              <span class="bc-value id-card-mask">{{ maskIdCard(user.idCard) }}</span>
-            </div>
-            <div class="bc-info-row">
-              <span class="bc-label">性别</span>
-              <span class="bc-value">{{ displayGender(user) }}</span>
-            </div>
-            <div class="bc-info-row">
-              <span class="bc-label">生日</span>
-              <span class="bc-value">{{ displayBirthday(user) }}</span>
-            </div>
-            <div class="bc-info-row">
-              <span class="bc-label">手机</span>
-              <span class="bc-value">{{ displayPhone(user) }}</span>
-            </div>
-            <div class="bc-info-row">
-              <span class="bc-label">邮箱</span>
-              <span class="bc-value">{{ displayEmail(user) }}</span>
-            </div>
-            <div class="bc-info-row">
-              <span class="bc-label">注册时间</span>
-              <span class="bc-value">{{ formatDate(user.createTime) }}</span>
-            </div>
-            <div class="bc-info-row">
-              <span class="bc-label">昵称</span>
-              <span class="bc-value bc-nickname-secondary">{{ user.nickname || user.username }}</span>
-            </div>
-            <div class="bc-info-row" v-if="user.remark">
-              <span class="bc-label">备注</span>
-              <span class="bc-value bc-remark">{{ user.remark }}</span>
-            </div>
-          </div>
-          <div class="bc-footer">
-            <span class="bc-status"
-                  :class="user.status === 1 ? 'active' : 'disabled'">{{ user.status === 1 ? '正常' : '已停用' }}</span>
-            <div class="bc-actions">
-              <button class="btn btn-small" @click.stop="toggleUserStatus(user)">{{
-                  user.status === 1 ? '停用' : '启用'
-                }}
-              </button>
-              <button class="btn btn-danger btn-small" @click.stop="deleteUser(user.id)">删除</button>
-            </div>
-          </div>
+      <div class="summary-card">
+        <div class="summary-icon icon-green"><ShieldCheck :size="18" /></div>
+        <div>
+          <div class="summary-label">已实名认证</div>
+          <div class="summary-value tabular-nums">{{ verifiedCount }}</div>
         </div>
       </div>
-      <div v-else class="empty-state-enhanced">
-        <span style="font-size:48px;">📭</span>
-        <h3>暂无匹配用户</h3>
-        <p>尝试其他搜索关键词</p>
-      </div>
 
-      <!-- User Detail Modal -->
-      <div v-if="selectedUser" :class="['modal-overlay', { active: !!selectedUser }]" @click.self="selectedUser = null">
-        <div class="modal-enhanced detail-modal">
-          <div class="modal-header">
-            <div class="modal-header-left">
-              <span class="modal-header-icon">👤</span>
-              <h3>用户详情</h3>
+      <div class="summary-card">
+        <div class="summary-icon icon-sky"><Mail :size="18" /></div>
+        <div>
+          <div class="summary-label">邮箱已验证</div>
+          <div class="summary-value tabular-nums">{{ emailVerifiedCount }}</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- User Cards Grid -->
+    <section v-if="filteredUsers.length === 0" class="empty-card">
+      <Users :size="38" class="empty-icon" />
+      <p class="empty-title">未找到匹配的注册用户</p>
+      <p class="empty-desc">请尝试更换搜索关键词或刷新用户列表。</p>
+    </section>
+
+    <section v-else class="user-grid">
+      <article v-for="u in filteredUsers" :key="u.id" class="user-card">
+        <div class="user-card-head">
+          <div class="user-identity">
+            <div class="user-avatar">
+              <img v-if="u.avatarUrl" :src="u.avatarUrl" :alt="u.username" />
+              <span v-else>{{ (u.realName || u.nickname || u.username || 'U').charAt(0).toUpperCase() }}</span>
             </div>
-            <button class="modal-close" @click="selectedUser = null">✕</button>
+            <div>
+              <div class="user-name-line">
+                <strong class="user-name">{{ u.realName || u.nickname || u.username }}</strong>
+                <span v-if="u.role === 'ROLE_ADMIN'" class="pill pill-admin">管理员</span>
+              </div>
+              <div class="user-handle">@{{ u.username }}</div>
+            </div>
           </div>
-          <div class="modal-body">
-            <div class="detail-header">
-              <div class="detail-avatar"
-                   :style="selectedUser.avatarUrl ? `background-image:url(${selectedUser.avatarUrl})` : ''">
-                <span v-if="!selectedUser.avatarUrl">{{
-                    (selectedUser.realName || selectedUser.nickname || selectedUser.username)[0].toUpperCase()
-                  }}</span>
+          <span :class="['status-pill', u.status === 1 ? 'status-active' : 'status-disabled']">
+            {{ displayAccountStatus(u.status) }}
+          </span>
+        </div>
+
+        <div class="user-badges">
+          <span :class="['pill', u.verified ? 'pill-success' : 'pill-muted']">
+            {{ u.verified ? '已实名认证' : '未实名' }}
+          </span>
+          <span :class="['pill', u.emailVerified ? 'pill-info' : 'pill-muted']">
+            {{ u.emailVerified ? '邮箱已验证' : '邮箱未验证' }}
+          </span>
+        </div>
+
+        <div class="user-meta-list">
+          <div class="meta-row">
+            <Phone :size="14" />
+            <span class="tabular-nums">{{ displayPhone(u.phone) }}</span>
+          </div>
+          <div class="meta-row">
+            <Mail :size="14" />
+            <span class="truncate">{{ displayEmail(u.email) }}</span>
+          </div>
+          <div class="meta-row">
+            <Calendar :size="14" />
+            <span>{{ displayGender(u) }} · {{ displayBirthday(u) }}</span>
+          </div>
+          <div class="meta-row muted">
+            <Clock :size="14" />
+            <span class="tabular-nums">注册于 {{ formatDate(u.createdAt) }}</span>
+          </div>
+        </div>
+
+        <div class="user-card-foot">
+          <button type="button" class="btn btn-outline btn-sm" @click="openUserModal(u)">
+            <Eye :size="14" /> 查看档案
+          </button>
+          <div v-if="u.role !== 'ROLE_ADMIN'" class="foot-right">
+            <button
+              type="button"
+              class="btn btn-outline btn-sm"
+              @click="toggleUserStatus(u)"
+            >
+              {{ u.status === 1 ? '禁用' : '启用' }}
+            </button>
+            <button
+              type="button"
+              class="icon-danger-btn"
+              title="删除用户"
+              @click="openDeleteModal(u)"
+            >
+              <Trash2 :size="15" />
+            </button>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <!-- User Detail Modal -->
+    <Teleport to="body">
+      <div v-if="selectedUser" class="modal-overlay" @click.self="closeUserModal">
+        <div class="detail-modal">
+          <div class="modal-head">
+            <div class="modal-user-title">
+              <div class="modal-avatar">
+                {{ (selectedUser.realName || selectedUser.nickname || selectedUser.username || 'U').charAt(0).toUpperCase() }}
               </div>
               <div>
                 <h3>{{ selectedUser.realName || selectedUser.nickname || selectedUser.username }}</h3>
-                <p>@{{ selectedUser.username }} · {{ selectedUser.isVerified ? '✅ 已实名' : '⚠️ 未实名' }}</p>
+                <p>@{{ selectedUser.username }} · {{ selectedUser.verified ? '已实名用户' : '未完成实名认证' }}</p>
               </div>
             </div>
-            <div class="detail-grid">
-              <div class="detail-item"><span class="detail-label">用户ID</span><span
-                  class="detail-value">{{ selectedUser.id }}</span></div>
-              <div class="detail-item"><span class="detail-label">真实姓名</span><span
-                  class="detail-value">{{ selectedUser.realName || '—' }}</span></div>
-              <div class="detail-item"><span class="detail-label">身份证号</span><span
-                  class="detail-value">{{ selectedUser.idCard ? maskIdCard(selectedUser.idCard) : '—' }}</span></div>
-              <div class="detail-item"><span class="detail-label">手机号</span><span
-                  class="detail-value">{{ displayPhone(selectedUser) }}</span></div>
-              <div class="detail-item"><span class="detail-label">邮箱</span><span
-                  class="detail-value">{{ displayEmail(selectedUser) }}</span></div>
-              <div class="detail-item"><span class="detail-label">账号状态</span><span
-                  class="detail-value">{{ displayAccountStatus(selectedUser) }}</span></div>
-              <div class="detail-item"><span class="detail-label">注册时间</span><span
-                  class="detail-value">{{ formatDate(selectedUser.createTime) }}</span></div>
-              <div class="detail-item"><span class="detail-label">性别</span><span
-                  class="detail-value">{{ displayGenderDetail(selectedUser) }}</span></div>
-              <div class="detail-item"><span class="detail-label">生日</span><span
-                  class="detail-value">{{ displayBirthdayDetail(selectedUser) }}</span></div>
-              <div class="detail-item"><span class="detail-label">状态</span><span
-                  class="detail-value">{{ selectedUser.status === 1 ? '正常' : '已停用' }}</span></div>
-              <div class="detail-item"><span class="detail-label">实名状态</span><span
-                  class="detail-value">{{ selectedUser.isVerified ? '已认证' : '未认证' }}</span></div>
+            <button type="button" class="dialog-close" aria-label="关闭" @click="closeUserModal">
+              <X :size="18" />
+            </button>
+          </div>
+
+          <div class="modal-body">
+            <div class="info-grid">
+              <div class="info-item">
+                <span class="info-label">账号 ID</span>
+                <span class="info-val tabular-nums">#{{ selectedUser.id }}</span>
+              </div>
+              <div class="info-item">
+                <span class="info-label">账号状态</span>
+                <span class="info-val">{{ displayAccountStatus(selectedUser.status) }}</span>
+              </div>
+              <div class="info-item">
+                <span class="info-label">真实姓名</span>
+                <span class="info-val">{{ selectedUser.realName || '未实名' }}</span>
+              </div>
+              <div class="info-item">
+                <span class="info-label">身份证号</span>
+                <span class="info-val tabular-nums">{{ maskIdCard(selectedUser.idCard) }}</span>
+              </div>
+              <div class="info-item">
+                <span class="info-label">性别</span>
+                <span class="info-val">{{ displayGenderDetail(selectedUser) }}</span>
+              </div>
+              <div class="info-item">
+                <span class="info-label">出生日期</span>
+                <span class="info-val tabular-nums">{{ displayBirthdayDetail(selectedUser) }}</span>
+              </div>
+              <div class="info-item">
+                <span class="info-label">手机号码</span>
+                <span class="info-val tabular-nums">{{ displayPhone(selectedUser.phone) }}</span>
+              </div>
+              <div class="info-item">
+                <span class="info-label">联系邮箱</span>
+                <span class="info-val">{{ displayEmail(selectedUser.email) }}</span>
+              </div>
+              <div class="info-item span-2">
+                <span class="info-label">注册时间</span>
+                <span class="info-val tabular-nums">{{ formatDate(selectedUser.createdAt) }}</span>
+              </div>
             </div>
-            <div v-if="selectedUser.remark" class="detail-remark">
-              <strong>备注：</strong>{{ selectedUser.remark }}
-            </div>
-            <div class="detail-family">
-              <div class="family-header">
-                <strong>家庭成员（{{ familyMembers.length }}人）</strong>
+
+            <div class="family-section">
+              <div class="family-head">
+                <h4>关联家庭成员</h4>
+                <span class="family-count tabular-nums">{{ familyMembers.length }} 人</span>
               </div>
-              <div v-if="familyLoading" style="text-align:center;padding:16px;">
-                <div class="loading"></div>
-              </div>
-              <div v-else-if="familyMembers.length === 0"
-                   style="text-align:center;padding:12px;color:#94a3b8;font-size:0.85rem;">
-                该用户暂无家庭成员
-              </div>
+
+              <div v-if="familyLoading" class="family-empty">正在加载家庭成员信息...</div>
+              <div v-else-if="familyMembers.length === 0" class="family-empty">该用户尚未添加家庭成员</div>
               <div v-else class="family-list">
                 <div v-for="m in familyMembers" :key="m.id" class="family-item">
-                  <span class="family-item-name">{{ m.name }}</span>
-                  <span v-if="m.idCard" class="family-item-detail">身份证：{{ maskIdCard(m.idCard) }}</span>
-                  <span v-if="m.phone" class="family-item-detail">📞 {{ m.phone }}</span>
-                  <span v-if="m.remark" class="family-item-detail family-item-remark">{{ m.remark }}</span>
+                  <div>
+                    <div class="family-name">
+                      <strong>{{ m.name }}</strong>
+                      <span class="pill pill-info">{{ m.relationship || '家庭成员' }}</span>
+                    </div>
+                    <div class="family-sub tabular-nums">
+                      {{ genderLabel(m.gender) }} · {{ calcAge(m.birthday) }} · {{ maskIdCard(m.idCard) }}
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
+
+          <div class="modal-foot">
+            <button type="button" class="btn btn-outline btn-sm" @click="closeUserModal">关闭</button>
+          </div>
         </div>
       </div>
-    </div>
+    </Teleport>
 
-    <SiteFooter />
-  </div>
+    <!-- Delete Confirmation Modal -->
+    <Teleport to="body">
+      <div v-if="deleteDialog.visible" class="modal-overlay" @click.self="deleteDialog.visible = false">
+        <div class="dialog-card">
+          <div class="dialog-head">
+            <h3>确认删除用户</h3>
+            <button type="button" class="dialog-close" aria-label="关闭" @click="deleteDialog.visible = false">
+              <X :size="18" />
+            </button>
+          </div>
+          <div class="dialog-body">
+            <p class="dialog-desc">
+              确认删除用户 <strong>@{{ deleteDialog.target?.username }}</strong> 吗？若希望保留历史预约订单，建议改为“禁用”账号。
+            </p>
+          </div>
+          <div class="dialog-foot">
+            <button type="button" class="btn btn-outline btn-sm" @click="deleteDialog.visible = false">取消</button>
+            <button type="button" class="btn btn-danger btn-sm" @click="confirmDeleteUser">确认删除</button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+  </AdminLayout>
 </template>
 
 <script setup>
-import {computed, onMounted, ref, watch} from 'vue'
-import {useRouter} from 'vue-router'
-import SiteHeader from '@/components/SiteHeader.vue'
-import SiteFooter from '@/components/SiteFooter.vue'
+import {computed, onMounted, reactive, ref} from 'vue'
+import {Calendar, Clock, Eye, Mail, Phone, Search, ShieldCheck, Trash2, Users, X} from 'lucide-vue-next'
+import AdminLayout from '@/components/AdminLayout.vue'
+import LoadingOverlay from '@/components/LoadingOverlay.vue'
 import ModalMessage from '@/components/ModalMessage.vue'
-import {useAuthStore} from '@/stores/auth'
 import api from '@/services/api'
 
-const router = useRouter()
-const auth = useAuthStore()
-
-const alertRef = ref(null)
 const users = ref([])
 const searchQuery = ref('')
 const selectedUser = ref(null)
 const familyMembers = ref([])
 const familyLoading = ref(false)
+const loadingMsg = ref('正在加载用户档案...')
+const modalRef = ref(null)
+
+const deleteDialog = reactive({
+  visible: false,
+  target: null
+})
 
 const filteredUsers = computed(() => {
-  const q = searchQuery.value.trim().toLowerCase()
-  if (!q) return users.value
-  return users.value.filter(u =>
-      (u.username || '').toLowerCase().includes(q) ||
-      (u.email || '').toLowerCase().includes(q) ||
-      (u.nickname || '').toLowerCase().includes(q) ||
-      (u.realName || '').toLowerCase().includes(q) ||
-      (u.phone || '').includes(q) ||
-      (u.idCard || '').includes(q)
+  const kw = searchQuery.value.toLowerCase()
+  if (!kw) return users.value
+  return users.value.filter((u) =>
+    [u.username, u.realName, u.nickname, u.phone, u.email]
+      .filter(Boolean)
+      .some((v) => String(v).toLowerCase().includes(kw))
   )
 })
 
-const verifiedCount = computed(() => users.value.filter(u => u.isVerified === 1).length)
-const emailVerifiedCount = computed(() => users.value.filter(u => u.emailVerified === 1).length)
+const verifiedCount = computed(() => users.value.filter((u) => u.verified).length)
+const emailVerifiedCount = computed(() => users.value.filter((u) => u.emailVerified).length)
 
-function displayPhone(user) {
-  if (!user.phone) return '未绑定'
-  return user.phoneVerified === 1 ? `${user.phone} (已验证)` : `${user.phone} (未验证)`
+function displayPhone(phone) {
+  if (!phone) return '未绑定手机号'
+  const str = String(phone).trim()
+  if (str.length === 11) return `${str.slice(0, 3)}****${str.slice(-4)}`
+  return str
 }
 
-function displayEmail(user) {
-  if (!user.email) return '未绑定'
-  return user.emailVerified === 1 ? `${user.email} ✓` : `${user.email} (未验证)`
+function displayEmail(email) {
+  return email || '未绑定邮箱'
 }
 
-function displayAccountStatus(user) {
-  if (user.status === 0 || user.accountStatus === 'DISABLED') return '已停用'
-  if (user.accountStatus === 'PENDING_VERIFICATION') return '待邮箱验证'
-  return '正常'
+function displayAccountStatus(status) {
+  return status === 1 ? '正常启用' : '已禁用'
 }
 
 function formatDate(dt) {
   if (!dt) return '—'
-  return dt.replace('T', ' ').substring(0, 16)
-}
-
-function showAlert(msg, type = 'success') {
-  alertRef.value?.showModal(msg, type)
+  const d = new Date(dt)
+  if (Number.isNaN(d.getTime())) return String(dt)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
 }
 
 function genderLabel(g) {
-  if (g === 1) return '男'
-  if (g === 2) return '女'
+  if (!g) return '未知'
+  const val = String(g).toUpperCase()
+  if (val === 'M' || val === 'MALE' || val === '1' || val === '男') return '男'
+  if (val === 'F' || val === 'FEMALE' || val === '2' || val === '女') return '女'
   return '未知'
 }
 
+function deriveFromIdCard(idCard) {
+  if (!idCard) return {gender: null, birthday: null}
+  const str = String(idCard).trim()
+  if (str.length === 18) {
+    const birth = `${str.slice(6, 10)}-${str.slice(10, 12)}-${str.slice(12, 14)}`
+    const gDigit = parseInt(str.charAt(16), 10)
+    const gender = Number.isNaN(gDigit) ? null : (gDigit % 2 === 1 ? '男' : '女')
+    return {gender, birthday: birth}
+  }
+  return {gender: null, birthday: null}
+}
+
 function calcAge(birthday) {
-  if (!birthday) return '—'
-  const birth = new Date(birthday)
-  const today = new Date()
-  let age = today.getFullYear() - birth.getFullYear()
-  const m = today.getMonth() - birth.getMonth()
-  if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) age--
-  return age > 0 ? `${age}岁` : '—'
-}
-
-// ── ID-card-derived fields (authoritative for verified users) ──
-
-function idCardGenderDigit(idCard) {
-  if (!idCard || idCard.length < 17) return null
-  const ch = idCard.charAt(16)
-  if (!/\d/.test(ch)) return null
-  return parseInt(ch, 10)
-}
-
-function idCardDerivedGender(idCard) {
-  const d = idCardGenderDigit(idCard)
-  if (d === null) return null
-  return (d % 2 === 1) ? 1 : 2
-}
-
-function idCardBirthday(idCard) {
-  if (!idCard || idCard.length < 14) return null
-  const y = idCard.substring(6, 10)
-  const m = idCard.substring(10, 12)
-  const d = idCard.substring(12, 14)
-  if (!/^\d{8}$/.test(y + m + d)) return null
-  return `${y}-${m}-${d}`
-}
-
-function displayGender(user) {
-  if (user.isVerified === 1 && user.idCard) {
-    const g = idCardDerivedGender(user.idCard)
-    if (g !== null) return genderLabel(g)
+  if (!birthday) return '年龄未知'
+  const b = new Date(birthday)
+  if (Number.isNaN(b.getTime())) return '年龄未知'
+  const now = new Date()
+  let age = now.getFullYear() - b.getFullYear()
+  const monthDiff = now.getMonth() - b.getMonth()
+  if (monthDiff < 0 || (monthDiff === 0 && now.getDate() < b.getDate())) {
+    age -= 1
   }
-  return genderLabel(user.gender)
+  return `${Math.max(0, age)}岁`
 }
 
-function displayBirthday(user) {
-  if (user.isVerified === 1 && user.idCard) {
-    const bday = idCardBirthday(user.idCard)
-    if (bday) return `${bday} (${calcAge(bday)})`
-  }
-  if (user.birthday) return `${user.birthday} (${calcAge(user.birthday)})`
-  return '—'
+function displayGender(u) {
+  if (u.gender) return genderLabel(u.gender)
+  return deriveFromIdCard(u.idCard).gender || '性别未填'
 }
 
-function displayGenderDetail(user) {
-  if (user.isVerified === 1 && user.idCard) {
-    const g = idCardDerivedGender(user.idCard)
-    if (g !== null) return genderLabel(g)
-  }
-  return genderLabel(user.gender)
+function displayBirthday(u) {
+  if (u.birthday) return u.birthday
+  return deriveFromIdCard(u.idCard).birthday || '生日未填'
 }
 
-function displayBirthdayDetail(user) {
-  if (user.isVerified === 1 && user.idCard) {
-    const bday = idCardBirthday(user.idCard)
-    if (bday) return bday
-  }
-  return user.birthday || '—'
+function displayGenderDetail(u) {
+  if (u.gender) return genderLabel(u.gender)
+  return deriveFromIdCard(u.idCard).gender || '未填写'
 }
 
-function maskIdCard(idCard) {
-  if (!idCard || idCard.length < 8) return idCard
-  return idCard.substring(0, 3) + '***********' + idCard.substring(14)
+function displayBirthdayDetail(u) {
+  if (u.birthday) return u.birthday
+  return deriveFromIdCard(u.idCard).birthday || '未填写'
+}
+
+function maskIdCard(id) {
+  if (!id) return '未绑定身份证'
+  const str = String(id).trim()
+  if (str.length >= 10) return `${str.slice(0, 6)}********${str.slice(-4)}`
+  return `${str.slice(0, 2)}****`
 }
 
 async function loadUsers() {
   try {
     const response = await api.get('/users')
-    users.value = response.data
-  } catch {
-    showAlert('加载用户列表失败', 'error')
+    users.value = Array.isArray(response.data) ? response.data : []
+  } catch (err) {
+    modalRef.value?.showModal(err.response?.data?.message || '用户列表加载失败', 'error')
   }
+}
+
+async function openUserModal(user) {
+  selectedUser.value = user
+  familyMembers.value = []
+  familyLoading.value = true
+  try {
+    const response = await api.get(`/family-members/user/${user.id}`)
+    familyMembers.value = Array.isArray(response.data) ? response.data : []
+  } catch {
+    familyMembers.value = []
+  } finally {
+    familyLoading.value = false
+  }
+}
+
+function closeUserModal() {
+  selectedUser.value = null
+  familyMembers.value = []
 }
 
 async function toggleUserStatus(user) {
   const newStatus = user.status === 1 ? 0 : 1
   try {
     await api.put(`/users/${user.id}`, {status: newStatus})
-    showAlert('用户状态已更新', 'success')
+    modalRef.value?.showModal(newStatus === 1 ? '已启用该用户账号' : '已禁用该用户账号', 'success')
     await loadUsers()
-  } catch (error) {
-    showAlert(error.response?.data?.error || '更新失败', 'error')
+  } catch (err) {
+    modalRef.value?.showModal(err.response?.data?.message || '更新账号状态失败', 'error')
   }
 }
 
-async function deleteUser(userId) {
-  if (!confirm('确定要删除此用户吗？其所有预约记录也将被删除。')) return
+function openDeleteModal(user) {
+  deleteDialog.target = user
+  deleteDialog.visible = true
+}
+
+async function confirmDeleteUser() {
+  if (!deleteDialog.target) return
   try {
-    await api.delete(`/users/${userId}`)
-    showAlert('用户已删除', 'success')
-    selectedUser.value = null
+    await api.delete(`/users/${deleteDialog.target.id}`)
+    deleteDialog.visible = false
+    deleteDialog.target = null
+    modalRef.value?.showModal('用户账号已删除', 'success')
     await loadUsers()
-  } catch (error) {
-    showAlert(error.response?.data?.error || '删除失败', 'error')
+  } catch (err) {
+    modalRef.value?.showModal(err.response?.data?.message || '删除用户失败，可能存在关联订单', 'error')
   }
 }
-
-async function loadFamilyMembers(userId) {
-  familyLoading.value = true
-  familyMembers.value = []
-  try {
-    const res = await api.get(`/family-members/user/${userId}`)
-    familyMembers.value = res.data
-  } catch { /* silent */
-  } finally {
-    familyLoading.value = false
-  }
-}
-
-watch(selectedUser, (user) => {
-  if (user) {
-    loadFamilyMembers(user.id)
-  } else {
-    familyMembers.value = []
-  }
-})
 
 onMounted(() => {
-  if (!auth.isAdmin) {
-    router.replace('/')
-    return
-  }
   loadUsers()
 })
 </script>
 
 <style scoped>
-/* Business Card Grid */
-.card-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: 20px;
+.topbar-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 280px;
 }
 
-/* Business Card */
-.business-card {
-  background: white;
-  border-radius: 16px;
-  box-shadow: 0 2px 16px rgba(0, 0, 0, 0.06);
-  border: 1px solid #f1f5f9;
-  overflow: hidden;
+.search-icon {
+  position: absolute;
+  left: 11px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.topbar-search-input {
+  width: 100%;
+  height: 36px;
+  padding: 0 30px 0 33px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-page);
+  color: var(--text-main);
+  font-size: 0.875rem;
+}
+
+.topbar-search-input:focus {
+  outline: none;
+  background: var(--bg-card);
+  border-color: var(--primary-color);
+}
+
+.search-clear {
+  position: absolute;
+  right: 8px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
   cursor: pointer;
-  transition: all 0.3s ease;
 }
 
-.business-card:hover {
-  transform: translateY(-4px);
-  box-shadow: 0 12px 36px rgba(67, 97, 238, 0.12);
-  border-color: rgba(67, 97, 238, 0.2);
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 20px;
 }
 
-.bc-header {
-  background: linear-gradient(135deg, #1e1b4b, #3730a3, #4361ee);
-  padding: 20px;
+.summary-card {
   display: flex;
   align-items: center;
   gap: 14px;
-  position: relative;
-  overflow: hidden;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  padding: 16px 20px;
+  transition: var(--transition);
 }
 
-.bc-header::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(circle at 80% 20%, rgba(76, 201, 240, 0.15) 0%, transparent 60%);
+.summary-card:hover {
+  transform: translateY(-3px);
+  border-color: var(--primary-tint);
+  box-shadow: var(--box-shadow-hover);
 }
 
-.bc-avatar {
-  width: 56px;
-  height: 56px;
+.summary-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.icon-teal {
+  background: var(--primary-soft);
+  color: var(--primary-color);
+}
+
+.icon-green {
+  background: var(--success-soft);
+  color: var(--success-color);
+}
+
+.icon-sky {
+  background: var(--info-soft);
+  color: var(--info-color);
+}
+
+.summary-label {
+  font-size: 0.82rem;
+  color: var(--text-sub);
+}
+
+.summary-value {
+  font-size: 1.55rem;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.user-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.user-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transition: var(--transition);
+}
+
+.user-card:hover {
+  transform: translateY(-4px);
+  border-color: var(--primary-tint);
+  box-shadow: var(--box-shadow-hover);
+}
+
+.user-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.user-identity {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.user-avatar {
+  width: 42px;
+  height: 42px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.2);
-  background-size: cover;
-  background-position: center;
+  background: var(--primary-soft);
+  color: var(--primary-color);
+  font-weight: 700;
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 2px solid rgba(255, 255, 255, 0.3);
-  flex-shrink: 0;
-  position: relative;
-  z-index: 1;
-}
-
-.bc-avatar-initial {
-  font-size: 1.5rem;
-  font-weight: 700;
-  color: white;
-}
-
-.bc-name-section {
-  flex: 1;
-  min-width: 0;
-  position: relative;
-  z-index: 1;
-}
-
-.bc-nickname {
-  font-size: 1.05rem;
-  font-weight: 700;
-  color: white;
-  white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
+  flex-shrink: 0;
+  transition: var(--transition);
 }
 
-.bc-username {
+.user-card:hover .user-avatar {
+  background: var(--primary-color);
+  color: #FFFFFF;
+  transform: scale(1.06);
+}
+
+.user-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.user-name-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.user-name {
+  font-size: 0.96rem;
+  color: var(--text-main);
+}
+
+.user-handle {
   font-size: 0.78rem;
-  color: rgba(255, 255, 255, 0.6);
+  color: var(--text-muted);
 }
 
-.bc-verified {
-  padding: 3px 12px;
-  border-radius: 50px;
-  font-size: 0.72rem;
+.status-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.74rem;
   font-weight: 600;
-  position: relative;
-  z-index: 1;
   white-space: nowrap;
 }
 
-.bc-verified.verified {
-  background: rgba(34, 197, 94, 0.2);
-  color: #bbf7d0;
-  border: 1px solid rgba(34, 197, 94, 0.3);
+.status-active {
+  background: var(--success-soft);
+  color: var(--success-color);
 }
 
-.bc-verified.unverified {
-  background: rgba(251, 191, 36, 0.2);
-  color: #fde68a;
-  border: 1px solid rgba(251, 191, 36, 0.3);
+.status-disabled {
+  background: var(--danger-soft);
+  color: var(--danger-color);
 }
 
-.bc-body {
-  padding: 16px 20px;
-}
-
-.bc-info-row {
+.user-badges {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 6px 0;
-  border-bottom: 1px solid #f8fafc;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
-.bc-info-row:last-child {
-  border-bottom: none;
-}
-
-.bc-label {
-  font-size: 0.78rem;
-  color: #94a3b8;
-  flex-shrink: 0;
-}
-
-.bc-value {
-  font-size: 0.85rem;
-  font-weight: 500;
-  color: var(--dark-color);
-  text-align: right;
-  max-width: 200px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.id-card-mask {
-  font-family: monospace;
-  letter-spacing: 1px;
-}
-
-.bc-remark {
-  color: #64748b;
-  font-size: 0.8rem;
-}
-
-.bc-realname {
-  font-weight: 700;
-  color: #1e1b4b;
-  font-size: 0.9rem;
-}
-
-.bc-nickname-secondary {
-  color: #94a3b8;
-  font-size: 0.8rem;
-}
-
-.bc-footer {
-  padding: 12px 20px;
-  border-top: 1px solid #f1f5f9;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  background: #fafbfc;
-}
-
-.bc-status {
-  padding: 3px 12px;
-  border-radius: 50px;
-  font-size: 0.75rem;
+.pill {
+  display: inline-flex;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.74rem;
   font-weight: 600;
 }
 
-.bc-status.active {
-  background: #f0fdf4;
-  color: #16a34a;
+.pill-admin {
+  background: var(--bg-dark);
+  color: #ffffff;
 }
 
-.bc-status.disabled {
-  background: #fef2f2;
-  color: #dc2626;
+.pill-success {
+  background: var(--success-soft);
+  color: var(--success-color);
 }
 
-.bc-actions {
+.pill-info {
+  background: var(--info-soft);
+  color: var(--info-color);
+}
+
+.pill-muted {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+}
+
+.user-meta-list {
   display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--bg-page);
+}
+
+.meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  color: var(--text-sub);
+}
+
+.meta-row.muted {
+  color: var(--text-muted);
+}
+
+.truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-card-foot {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
 }
 
-/* Detail Modal */
-.detail-modal {
-  max-width: 560px;
-}
-
-.detail-header {
+.foot-right {
   display: flex;
   align-items: center;
-  gap: 16px;
-  margin-bottom: 24px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid #f1f5f9;
+  gap: 6px;
 }
 
-.detail-avatar {
-  width: 64px;
-  height: 64px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, var(--primary-color), var(--secondary-color));
-  background-size: cover;
-  background-position: center;
+.icon-danger-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.icon-danger-btn:hover {
+  border-color: var(--danger-color);
+  background: var(--danger-soft);
+  color: var(--danger-color);
+}
+
+.empty-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  padding: 54px 20px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.empty-icon {
+  opacity: 0.5;
+  margin-bottom: 10px;
+}
+
+.empty-title {
+  margin: 0 0 4px;
+  font-weight: 600;
+  color: var(--text-sub);
+}
+
+.empty-desc {
+  margin: 0;
+  font-size: 0.84rem;
+}
+
+/* Modals */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(3px);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 1.8rem;
-  color: white;
+  padding: 16px;
+  z-index: 1200;
+}
+
+.detail-modal {
+  width: 100%;
+  max-width: 600px;
+  max-height: 90vh;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 16px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.2);
+}
+
+.modal-head,
+.dialog-head {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border-color);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.modal-user-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.modal-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--primary-color);
+  color: #ffffff;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.modal-user-title h3,
+.dialog-head h3 {
+  margin: 0;
+  font-size: 1.02rem;
   font-weight: 700;
 }
 
-.detail-header h3 {
-  font-size: 1.15rem;
-  margin: 0 0 4px;
+.modal-user-title p {
+  margin: 2px 0 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
 }
 
-.detail-header p {
-  font-size: 0.82rem;
-  color: var(--gray-light);
-  margin: 0;
+.dialog-close {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 4px;
 }
 
-.detail-grid {
+.modal-body {
+  padding: 20px;
+  overflow-y: auto;
+}
+
+.info-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px 20px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 14px;
+  background: var(--bg-page);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
 }
 
-.detail-item {
+.info-item {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 
-.detail-label {
-  font-size: 0.75rem;
-  color: #94a3b8;
+.info-item.span-2 {
+  grid-column: span 2;
 }
 
-.detail-value {
-  font-size: 0.9rem;
+.info-label {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.info-val {
+  font-size: 0.88rem;
   font-weight: 600;
-  color: var(--dark-color);
+  color: var(--text-main);
 }
 
-.detail-remark {
-  margin-top: 16px;
-  padding: 12px;
-  background: #f8fafc;
-  border-radius: 8px;
-  font-size: 0.85rem;
-  color: #64748b;
-  line-height: 1.6;
+.family-section {
+  margin-top: 18px;
 }
 
-.detail-family {
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid #f1f5f9;
+.family-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
 }
 
-.family-header {
-  margin-bottom: 12px;
-  font-size: 0.9rem;
+.family-head h4 {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 700;
+}
+
+.family-count {
+  font-size: 0.78rem;
+  color: var(--primary-color);
+  font-weight: 600;
+}
+
+.family-empty {
+  padding: 18px;
+  text-align: center;
+  border-radius: 10px;
+  background: var(--bg-page);
+  color: var(--text-muted);
+  font-size: 0.84rem;
 }
 
 .family-list {
@@ -684,44 +898,74 @@ onMounted(() => {
 }
 
 .family-item {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+}
+
+.family-name {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 10px 14px;
-  background: #f8fafc;
-  border-radius: 10px;
-  border: 1px solid #e2e8f0;
-}
-
-.family-item-name {
-  font-weight: 700;
-  color: var(--dark-color);
-  font-size: 0.88rem;
-}
-
-.family-item-detail {
-  font-size: 0.78rem;
-  color: #64748b;
-}
-
-.family-item-remark {
-  font-style: italic;
-  color: #94a3b8;
-}
-
-.empty-state-enhanced {
-  text-align: center;
-  padding: 60px 20px;
-  color: var(--gray-light);
-}
-
-.empty-state-enhanced h3 {
-  color: var(--gray-color);
-  margin: 12px 0 6px;
-}
-
-.empty-state-enhanced p {
   font-size: 0.9rem;
+}
+
+.family-sub {
+  margin-top: 4px;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.modal-foot,
+.dialog-foot {
+  padding: 14px 20px;
+  background: var(--bg-page);
+  border-top: 1px solid var(--border-color);
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.dialog-card {
+  width: 100%;
+  max-width: 420px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.dialog-body {
+  padding: 18px 20px;
+}
+
+.dialog-desc {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--text-sub);
+  line-height: 1.55;
+}
+
+@media (max-width: 1120px) {
+  .user-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .topbar-search {
+    width: 100%;
+  }
+
+  .summary-grid,
+  .user-grid,
+  .info-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .info-item.span-2 {
+    grid-column: span 1;
+  }
 }
 </style>

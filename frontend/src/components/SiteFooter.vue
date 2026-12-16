@@ -1,77 +1,80 @@
 <template>
-  <footer id="footer" class="footer-enhanced">
-    <div class="footer-top">
-      <div class="container">
-        <div class="footer-grid">
-          <div class="footer-brand">
-            <div class="footer-logo">
-              <span class="footer-logo-icon">💉</span>
-              <span class="footer-logo-text">疫苗预约系统</span>
+  <footer id="footer" class="site-footer-clean">
+    <div class="footer-container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <div class="footer-logo">
+            <div class="footer-logo-icon">
+              <Syringe :size="16" />
             </div>
-            <p>国家免疫规划信息平台，致力于为全民提供便捷、安全、可靠的疫苗接种预约服务。</p>
-            <div class="footer-badges">
-              <span class="footer-badge">🔒 数据加密</span>
-              <span class="footer-badge">✅ 官方认证</span>
-            </div>
+            <span class="footer-logo-text">智苗云 · 疫苗预约系统</span>
           </div>
-          <div class="footer-links">
-            <h4>快速链接</h4>
-            <router-link to="/">首页</router-link>
-            <router-link to="/dashboard">疫苗预约</router-link>
-            <router-link to="/profile">我的预约</router-link>
-            <a href="#footer">关于我们</a>
-          </div>
-          <div class="footer-links">
-            <h4>疫苗分类</h4>
-            <a href="#">新冠疫苗</a>
-            <a href="#">流感疫苗</a>
-            <a href="#">HPV疫苗</a>
-            <a href="#">儿童疫苗</a>
-          </div>
-          <div class="footer-contact">
-            <h4>联系我们</h4>
-            <p>📞 服务热线：12320</p>
-            <p>📧 邮箱：vaccine@health.cn</p>
-            <p>🕐 服务时间：周一至周六 8:00-17:00</p>
+          <p>
+            国家免疫规划信息服务平台，致力于提供透明、安全、便捷的全生命周期疫苗预约与电子接种凭证服务。
+          </p>
+          <div class="footer-badges">
+            <span class="footer-badge"><Lock :size="12" /> 等保数据加密</span>
+            <span class="footer-badge"><ShieldCheck :size="12" /> 实名接种核验</span>
           </div>
         </div>
+
+        <div class="footer-links">
+          <h4>快速导航</h4>
+          <router-link to="/">门户首页</router-link>
+          <router-link to="/news">疫苗资讯</router-link>
+          <router-link to="/guide">预约指南</router-link>
+          <router-link to="/dashboard">疫苗预约大厅</router-link>
+        </div>
+
+        <div class="footer-links">
+          <h4>重点免疫分类</h4>
+          <router-link to="/dashboard">乙肝 / HPV 疫苗</router-link>
+          <router-link to="/dashboard">四价流感疫苗</router-link>
+          <router-link to="/dashboard">带状疱疹疫苗</router-link>
+          <router-link to="/dashboard">儿童免疫规划</router-link>
+        </div>
+
+        <div class="footer-contact">
+          <h4>联系与服务时间</h4>
+          <p><Phone :size="13" /> 卫健服务热线：12320</p>
+          <p><Mail :size="13" /> 官方邮箱：vaccine@health.cn</p>
+          <p><Clock :size="13" /> 接种门诊：周一至周六 08:00 - 17:00</p>
+        </div>
       </div>
-    </div>
-    <div class="footer-bottom">
-      <div class="container">
-        <p>&copy; 2026 疫苗预约系统 | 守护健康，疫苗先行</p>
-        <p class="footer-sub">国家免疫规划信息平台 · 安全 · 便捷 · 可靠</p>
+
+      <div class="footer-bottom">
+        <p>&copy; 2026 智苗云疫苗预约管理系统 · 安全 · 便捷 · 可靠</p>
+        <p class="footer-sub">国家免疫规划信息服务平台 · Spring Boot 3 + Vue 3</p>
       </div>
     </div>
   </footer>
 </template>
 
 <script setup>
+import {Clock, Lock, Mail, Phone, ShieldCheck, Syringe} from 'lucide-vue-next'
+
 defineProps({ adminMode: Boolean })
 </script>
 
 <style scoped>
-.footer-enhanced {
-  margin-top: 60px;
+.site-footer-clean {
+  margin-top: 48px;
+  background: var(--bg-dark);
+  color: #E2E8F0;
 }
 
-.footer-top {
-  background: linear-gradient(135deg, #1e1b4b, #1e293b);
-  padding: 50px 0 36px;
-  color: white;
+.footer-container {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 44px 28px 24px;
 }
 
 .footer-grid {
   display: grid;
-  grid-template-columns: 1.5fr 1fr 1fr 1.2fr;
+  grid-template-columns: 1.6fr 1fr 1fr 1.3fr;
   gap: 32px;
-}
-
-.footer-brand p {
-  color: rgba(255, 255, 255, 0.55);
-  font-size: 0.88rem;
-  line-height: 1.7;
-  margin-top: 14px;
+  padding-bottom: 32px;
+  border-bottom: 1px solid #1E293B;
 }
 
 .footer-logo {
@@ -81,93 +84,111 @@ defineProps({ adminMode: Boolean })
 }
 
 .footer-logo-icon {
-  font-size: 28px;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--primary-color);
+  color: #FFFFFF;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .footer-logo-text {
-  font-size: 1.2rem;
+  font-size: 1.05rem;
   font-weight: 700;
-  background: linear-gradient(135deg, #4cc9f0, #a78bfa);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: #FFFFFF;
+}
+
+.footer-brand p {
+  color: #94A3B8;
+  font-size: 0.84rem;
+  line-height: 1.7;
+  margin-top: 12px;
 }
 
 .footer-badges {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   margin-top: 14px;
   flex-wrap: wrap;
 }
 
 .footer-badge {
-  font-size: 0.78rem;
-  padding: 4px 12px;
-  border-radius: 50px;
-  background: rgba(255, 255, 255, 0.08);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.75rem;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.1);
-  color: rgba(255, 255, 255, 0.7);
+  color: #CBD5E1;
 }
 
 .footer-links h4,
 .footer-contact h4 {
-  font-size: 0.95rem;
+  font-size: 0.88rem;
   font-weight: 700;
-  margin-bottom: 16px;
-  color: rgba(255, 255, 255, 0.9);
+  margin-bottom: 14px;
+  color: #FFFFFF;
 }
 
 .footer-links {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 9px;
 }
 
 .footer-links a {
-  color: rgba(255, 255, 255, 0.5);
+  color: #94A3B8;
   text-decoration: none;
-  font-size: 0.88rem;
-  transition: all 0.25s ease;
+  font-size: 0.84rem;
+  transition: color 0.15s ease;
 }
 
 .footer-links a:hover {
-  color: #4cc9f0;
-  transform: translateX(4px);
+  color: #5EEAD4;
 }
 
 .footer-contact p {
-  color: rgba(255, 255, 255, 0.5);
-  font-size: 0.86rem;
+  color: #94A3B8;
+  font-size: 0.84rem;
   line-height: 2;
+  display: flex;
+  align-items: center;
+  gap: 7px;
 }
 
 .footer-bottom {
-  background: rgba(0, 0, 0, 0.2);
-  padding: 20px 0;
-  text-align: center;
+  padding-top: 20px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .footer-bottom p {
-  color: rgba(255, 255, 255, 0.4);
-  font-size: 0.84rem;
+  color: #64748B;
+  font-size: 0.8rem;
   margin: 0;
 }
 
-.footer-sub {
-  margin-top: 6px !important;
-  font-size: 0.8rem !important;
-}
-
-@media (max-width: 768px) {
+@media (max-width: 900px) {
   .footer-grid {
     grid-template-columns: 1fr 1fr;
-    gap: 24px;
   }
 }
 
-@media (max-width: 480px) {
+@media (max-width: 560px) {
+  .footer-container {
+    padding: 32px 16px 20px;
+  }
+
   .footer-grid {
     grid-template-columns: 1fr;
+    gap: 24px;
   }
 }
 </style>
