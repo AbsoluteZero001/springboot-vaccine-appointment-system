@@ -2,7 +2,7 @@
 Unit tests for deploy/scripts/vaccine-env-sync.py covering:
 - Non-destructive env merge preserving DB/Redis/JWT/APP_PORT and chmod 600
 - Ed25519 CI manifest signature validation (valid, wrong key/sig, tampered commitSha,
-  tampered jarSha256, tampered frontendSha256, tampered updates / updatesSha256,
+  tampered jarSha256, tampered frontendSha256, tampered nginxSha256, tampered updates / updatesSha256,
   expired TTL, nonce replay, unsigned bypass attempt)
 - Pre-write systemd unit validation (no env modification or nonce consumption on failure)
 - Rollback / original file preservation on env write or manifest write error
@@ -51,6 +51,7 @@ def _build_signed_manifest(
     run_id: str = "123456789",
     jar_sha: str = "1" * 64,
     frontend_sha: str = "2" * 64,
+    nginx_sha: str = "4" * 64,
     updates: dict | None = None,
     updates_sha: str | None = None,
     issued_at: int = 1797312000,
@@ -68,6 +69,7 @@ def _build_signed_manifest(
         "workflowRunId": run_id,
         "jarSha256": jar_sha,
         "frontendSha256": frontend_sha,
+        "nginxSha256": nginx_sha,
         "updatesSha256": computed_updates_sha,
         "issuedAt": issued_at,
         "expiresAt": expires_at,
@@ -180,6 +182,7 @@ class VaccineEnvSyncTest(unittest.TestCase):
             self.assertEqual(sealed["updatesSha256"], sync_mod.canonical_updates_sha256(updates))
             self.assertEqual(sealed["artifactDigests"]["vaccine-appointment-system.jar"], manifest["jarSha256"])
             self.assertEqual(sealed["artifactDigests"]["frontend-dist.tar.gz"], manifest["frontendSha256"])
+            self.assertEqual(sealed["artifactDigests"]["vaccine-rate-limit.conf"], manifest["nginxSha256"])
 
             with open(env_path, "r", encoding="utf-8") as efh:
                 updated_env = efh.read()
@@ -242,7 +245,15 @@ class VaccineEnvSyncTest(unittest.TestCase):
             )
             self.assertFalse(ok)
 
-            # 5. Expired signature
+            # 5. Tampered nginxSha256 after signing
+            tamper_nginx = _build_signed_manifest(self.priv_key, issued_at=1797312000, expires_at=1797312900)
+            tamper_nginx["nginxSha256"] = "7" * 64
+            ok, _, _ = sync_mod.verify_and_consume_signed_manifest(
+                tamper_nginx, pubkey_file=pub_path, nonce_store_file=nonce_path, now_ts=base_now
+            )
+            self.assertFalse(ok)
+
+            # 6. Expired signature
             expired = _build_signed_manifest(self.priv_key, issued_at=1797312000, expires_at=1797312050)
             ok, _, err_exp = sync_mod.verify_and_consume_signed_manifest(
                 expired, pubkey_file=pub_path, nonce_store_file=nonce_path, now_ts=base_now
