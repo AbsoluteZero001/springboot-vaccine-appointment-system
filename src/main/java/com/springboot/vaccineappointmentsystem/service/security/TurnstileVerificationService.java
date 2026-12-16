@@ -72,6 +72,25 @@ public class TurnstileVerificationService {
         return isConfiguredAndEnabled() ? securityProperties.getTurnstile().getSiteKey() : "";
     }
 
+    public boolean isFallbackToLocalAllowed() {
+        return securityProperties == null
+                || securityProperties.getTurnstile() == null
+                || securityProperties.getTurnstile().isFallbackToLocalCaptcha();
+    }
+
+    public boolean isRequiredForSensitiveAccountOp(String clientIp) {
+        return isConfiguredAndEnabled();
+    }
+
+    public String preferredChallengeChannel(LocalCaptchaService localCaptchaService) {
+        if (isConfiguredAndEnabled()) {
+            return (localCaptchaService != null && localCaptchaService.isEnabled() && isFallbackToLocalAllowed())
+                    ? "turnstile_or_local"
+                    : "turnstile";
+        }
+        return (localCaptchaService != null && localCaptchaService.isEnabled()) ? "local" : "none";
+    }
+
     public boolean isRequiredForEmailCode(String clientIp, String purpose) {
         if (!isConfiguredAndEnabled()) {
             return false;
@@ -82,7 +101,7 @@ public class TurnstileVerificationService {
         if ("PASSWORD_RESET".equalsIgnoreCase(purpose)) {
             return true;
         }
-        long count = rateLimitService.getCount("rl:mail:ip:h:" + clientIp);
+        long count = rateLimitService.getSlidingWindowCount("rl:mail:sw:ip:h:" + clientIp, Duration.ofHours(1), false);
         return count >= securityProperties.getTurnstile().getRiskEmailCodeIpThreshold();
     }
 
@@ -93,7 +112,8 @@ public class TurnstileVerificationService {
         if ("always".equalsIgnoreCase(securityProperties.getTurnstile().getMode())) {
             return true;
         }
-        long count = rateLimitService.getCount("rl:reg:ip:" + clientIp);
+        long count = rateLimitService.getSlidingWindowCount(
+                "rl:reg:sw:ip:10m:" + clientIp, Duration.ofMinutes(10), false);
         return count >= securityProperties.getTurnstile().getRiskRegisterIpThreshold();
     }
 
@@ -160,8 +180,73 @@ public class TurnstileVerificationService {
                         "Turnstile verification error"
                 );
             }
-            return VerificationOutcome.failed("人机验证服务暂不可用，请稍后重试");
+            return VerificationOutcome.serviceError("人机验证服务暂不可用，请稍后重试");
         }
+    }
+
+    /**
+     * 双通道人机验证（Cloudflare Turnstile 优先 + 国内网络本地图形验证码安全兜底）。
+     * 当 Turnstile 超时或不可用时绝不默认放行。
+     */
+    public DualChannelOutcome verifyChallenge(
+            boolean required,
+            String turnstileToken,
+            String captchaId,
+            String captchaCode,
+            String clientIp,
+            LocalCaptchaService localCaptchaService) {
+        if (!required) {
+            return DualChannelOutcome.passed("none");
+        }
+        boolean turnstileReady = isConfiguredAndEnabled();
+        boolean localAllowed = localCaptchaService != null && localCaptchaService.isEnabled()
+                && (!turnstileReady || isFallbackToLocalAllowed());
+
+        if (turnstileReady && notBlank(turnstileToken)) {
+            VerificationOutcome ts = verify(turnstileToken, clientIp);
+            if (ts.success()) {
+                return DualChannelOutcome.passed("turnstile");
+            }
+            if (ts.serviceError() && localAllowed) {
+                if (notBlank(captchaId) && notBlank(captchaCode)
+                        && localCaptchaService.verifyAndConsume(captchaId, captchaCode)) {
+                    return DualChannelOutcome.passed("local");
+                }
+                return DualChannelOutcome.rejected(
+                        "人机验证服务连接超时，请完成下方图形验证码后重试",
+                        "local",
+                        true
+                );
+            }
+            if (!localAllowed || (!notBlank(captchaId) && !notBlank(captchaCode))) {
+                return DualChannelOutcome.rejected(
+                        ts.message(),
+                        localAllowed ? "local" : "turnstile",
+                        localAllowed
+                );
+            }
+        }
+
+        if (localAllowed) {
+            if (!notBlank(captchaId) || !notBlank(captchaCode)) {
+                return DualChannelOutcome.rejected(
+                        turnstileReady ? "请先完成人机验证" : "请输入图形验证码",
+                        preferredChallengeChannel(localCaptchaService),
+                        true
+                );
+            }
+            boolean ok = localCaptchaService.verifyAndConsume(captchaId, captchaCode);
+            if (ok) {
+                return DualChannelOutcome.passed("local");
+            }
+            return DualChannelOutcome.rejected("图形验证码错误或已过期，请刷新后重试", "local", true);
+        }
+
+        return DualChannelOutcome.rejected(
+                turnstileReady ? "请先完成人机验证" : "人机验证服务暂不可用，请联系管理员",
+                turnstileReady ? "turnstile" : "none",
+                false
+        );
     }
 
     private static SiteVerifyTransport defaultTransport(SecurityProperties props) {
@@ -199,17 +284,31 @@ public class TurnstileVerificationService {
         String postForm(String url, String formBody, int timeoutSeconds) throws Exception;
     }
 
-    public record VerificationOutcome(boolean success, boolean missingToken, String message) {
+    public record VerificationOutcome(boolean success, boolean missingToken, boolean serviceError, String message) {
         static VerificationOutcome passed() {
-            return new VerificationOutcome(true, false, "ok");
+            return new VerificationOutcome(true, false, false, "ok");
         }
 
         static VerificationOutcome missing(String msg) {
-            return new VerificationOutcome(false, true, msg);
+            return new VerificationOutcome(false, true, false, msg);
         }
 
         static VerificationOutcome failed(String msg) {
-            return new VerificationOutcome(false, false, msg);
+            return new VerificationOutcome(false, false, false, msg);
+        }
+
+        static VerificationOutcome serviceError(String msg) {
+            return new VerificationOutcome(false, false, true, msg);
+        }
+    }
+
+    public record DualChannelOutcome(boolean success, String channel, boolean localCaptchaAvailable, String message) {
+        static DualChannelOutcome passed(String channel) {
+            return new DualChannelOutcome(true, channel, false, "ok");
+        }
+
+        static DualChannelOutcome rejected(String message, String channel, boolean localCaptchaAvailable) {
+            return new DualChannelOutcome(false, channel, localCaptchaAvailable, message);
         }
     }
 }

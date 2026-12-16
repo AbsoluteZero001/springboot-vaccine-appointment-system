@@ -9,6 +9,7 @@ import com.springboot.vaccineappointmentsystem.repository.SysUserRepository;
 import com.springboot.vaccineappointmentsystem.service.EmailVerificationService;
 import com.springboot.vaccineappointmentsystem.service.FileStorageService;
 import com.springboot.vaccineappointmentsystem.service.MailService;
+import com.springboot.vaccineappointmentsystem.service.security.MailRedisKeyService;
 import com.springboot.vaccineappointmentsystem.service.security.RateLimitService;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
@@ -82,6 +83,9 @@ class AuthSecurityIntegrationTest {
     private RateLimitService rateLimitService;
 
     @Autowired
+    private MailRedisKeyService mailRedisKeyService;
+
+    @Autowired
     private FileStorageService fileStorageService;
 
     @MockBean
@@ -150,13 +154,17 @@ class AuthSecurityIntegrationTest {
                     }
                 }
                 for (String email : usedEmails) {
-                    Set<String> keys = redisTemplate.keys("*" + email.toLowerCase(Locale.ROOT) + "*");
+                    String hmacToken = mailRedisKeyService.deriveEmailToken(email);
+                    Set<String> keys = redisTemplate.keys("*" + hmacToken + "*");
                     if (keys != null && !keys.isEmpty()) {
                         redisTemplate.delete(keys);
                     }
                 }
-                redisTemplate.delete("rl:mail:global:m");
-                redisTemplate.delete("rl:mail:global:d");
+                redisTemplate.delete(List.of(
+                        "rl:mail:sw:global:m",
+                        "rl:mail:sw:global:h",
+                        "rl:mail:sw:global:d"
+                ));
             } catch (Exception ignored) {
             }
         }
@@ -442,9 +450,10 @@ class AuthSecurityIntegrationTest {
                                 "password", "Correct@123"))))
                 .andExpect(status().isOk());
 
-        // 邮件轰炸防护：同一 IP 1 小时内连续向不同邮箱发码超过 10 次 -> 第 11 次触发 429
+        // 邮件轰炸防护：生产默认收敛阈值（2 次/1 分钟、5 次/10 分钟、10 次/1 小时）逐级验证
         String bomberIp = nextTestIp();
-        for (int i = 1; i <= 10; i++) {
+        // 1) 1 分钟内最多 2 次 -> 第 3 次触发 429
+        for (int i = 1; i <= 2; i++) {
             String target = "bomb_" + i + "_" + suffix + "@qq.com";
             usedEmails.add(target);
             mockMvc.perform(post("/api/auth/email-code")
@@ -452,6 +461,54 @@ class AuthSecurityIntegrationTest {
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(Map.of("email", target))))
                     .andExpect(status().isOk());
+        }
+        String minOverflow = "bomb_min_overflow_" + suffix + "@qq.com";
+        usedEmails.add(minOverflow);
+        mockMvc.perform(post("/api/auth/email-code")
+                        .with(req -> { req.setRemoteAddr(bomberIp); return req; })
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("email", minOverflow))))
+                .andExpect(status().isTooManyRequests());
+
+        // 2) 模拟跨过 1 分钟（清除 1 分钟滑动键），10 分钟窗口第 3..5 次成功，第 6 次触发 429
+        for (int i = 3; i <= 5; i++) {
+            if (redisTemplate != null) {
+                redisTemplate.delete("rl:mail:sw:ip:m:" + bomberIp);
+            }
+            String target = "bomb_" + i + "_" + suffix + "@qq.com";
+            usedEmails.add(target);
+            mockMvc.perform(post("/api/auth/email-code")
+                            .with(req -> { req.setRemoteAddr(bomberIp); return req; })
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("email", target))))
+                    .andExpect(status().isOk());
+        }
+        if (redisTemplate != null) {
+            redisTemplate.delete("rl:mail:sw:ip:m:" + bomberIp);
+        }
+        String tenMinOverflow = "bomb_10m_overflow_" + suffix + "@qq.com";
+        usedEmails.add(tenMinOverflow);
+        mockMvc.perform(post("/api/auth/email-code")
+                        .with(req -> { req.setRemoteAddr(bomberIp); return req; })
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("email", tenMinOverflow))))
+                .andExpect(status().isTooManyRequests());
+
+        // 3) 模拟跨过多个 10 分钟窗口（清除 1m 与 10m 键），1 小时窗口第 6..10 次成功，第 11 次触发 429
+        for (int i = 6; i <= 10; i++) {
+            if (redisTemplate != null) {
+                redisTemplate.delete(List.of("rl:mail:sw:ip:m:" + bomberIp, "rl:mail:sw:ip:10m:" + bomberIp));
+            }
+            String target = "bomb_" + i + "_" + suffix + "@qq.com";
+            usedEmails.add(target);
+            mockMvc.perform(post("/api/auth/email-code")
+                            .with(req -> { req.setRemoteAddr(bomberIp); return req; })
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("email", target))))
+                    .andExpect(status().isOk());
+        }
+        if (redisTemplate != null) {
+            redisTemplate.delete(List.of("rl:mail:sw:ip:m:" + bomberIp, "rl:mail:sw:ip:10m:" + bomberIp));
         }
         String extraEmail = "bomb_11_" + suffix + "@qq.com";
         usedEmails.add(extraEmail);
@@ -656,6 +713,10 @@ class AuthSecurityIntegrationTest {
                 .andExpect(jsonPath("$.error", containsString("短信")));
 
         // 3. 通过已验证邮箱正常重置密码，且旧 JWT 立即失效
+        // 新安全策略下 60 秒邮箱冷却跨用途（EMAIL_BIND -> PASSWORD_RESET）共享，测试同一邮箱流转前模拟冷却期已过
+        if (redisTemplate != null) {
+            redisTemplate.delete(mailRedisKeyService.buildEmailCooldownKey(bindEmail));
+        }
         mockMvc.perform(post("/api/auth/email-code")
                         .with(req -> { req.setRemoteAddr(ip); return req; })
                         .contentType(MediaType.APPLICATION_JSON)

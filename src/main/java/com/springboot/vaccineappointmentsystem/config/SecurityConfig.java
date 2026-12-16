@@ -62,7 +62,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/auth/logout").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/email-code").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/password/reset").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/auth/security-config").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/auth/security-config", "/api/auth/captcha").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/users/register").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/vaccines", "/api/vaccines/available",
                                 "/api/vaccines/search", "/api/vaccines/{id}",

@@ -1,6 +1,7 @@
 package com.springboot.vaccineappointmentsystem.exception;
 
 import com.springboot.vaccineappointmentsystem.dto.ApiResponse;
+import com.springboot.vaccineappointmentsystem.service.security.MailSecurityUnavailableException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -17,6 +18,14 @@ import org.springframework.web.multipart.MaxUploadSizeExceededException;
 public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    @ExceptionHandler(MailSecurityUnavailableException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMailSecurityUnavailable(MailSecurityUnavailableException ex) {
+        log.warn("邮件安全校验服务暂不可用（Redis fail-closed）: {}", ex.getMessage());
+        return ResponseEntity
+                .status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(ApiResponse.error(ex.getMessage()));
+    }
 
     @ExceptionHandler(RuntimeException.class)
     public ResponseEntity<ApiResponse<Void>> handleRuntimeException(RuntimeException ex) {

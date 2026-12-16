@@ -6,6 +6,9 @@ import com.springboot.vaccineappointmentsystem.service.mail.EmailProvider;
 import com.springboot.vaccineappointmentsystem.service.mail.MailDeliveryException;
 import com.springboot.vaccineappointmentsystem.service.mail.MailErrorType;
 import com.springboot.vaccineappointmentsystem.service.security.RateLimitService;
+import com.springboot.vaccineappointmentsystem.service.security.RateLimitService.BatchRateLimitDecision;
+import com.springboot.vaccineappointmentsystem.service.security.RateLimitService.QuotaMode;
+import com.springboot.vaccineappointmentsystem.service.security.RateLimitService.QuotaSpec;
 import com.springboot.vaccineappointmentsystem.service.security.SecurityAuditService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,6 +17,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,10 +25,12 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 邮件发送业务服务（验证码推送 + SES 异常熔断保护 + 发送审计）。
+ * 邮件发送业务服务（验证码推送 + 实际 SES 发送额度控制 + 异常熔断保护 + 发送审计）。
  *
  * <p>业务层仅依赖统一的 {@link EmailProvider} 接口（默认复用腾讯云 SES 官方 SDK），
- * 所有邮件均由系统统一发件身份向动态收件邮箱投递，日志与异常绝不泄露密钥或验证码明文。</p>
+ * 所有邮件均由系统统一发件身份向动态收件邮箱投递，日志与异常绝不泄露密钥或验证码明文。
+ * 实际 SES 发送额度（{@code rl:mail:ses:global:*}）仅在真正准备调用下游发信提供商前原子扣减，
+ * 且发送失败后不退回额度，防止通过失败退款无限重试。</p>
  */
 @Service
 public class MailService {
@@ -50,6 +56,18 @@ public class MailService {
 
     @Value("${app.mail.code-expire-seconds:600}")
     private int defaultExpireSeconds = 600;
+
+    @Value("${app.mail.global-max-sends-per-minute:30}")
+    private int globalMaxSendsPerMinute = 30;
+
+    @Value("${app.mail.global-max-sends-per-hour:100}")
+    private int globalMaxSendsPerHour = 100;
+
+    @Value("${app.mail.global-max-sends-per-day:200}")
+    private int globalMaxSendsPerDay = 200;
+
+    @Value("${app.mail.fail-closed-on-redis-error:true}")
+    private boolean failClosedOnRedisError = true;
 
     @Value("${app.mail.circuit-breaker-failure-threshold:5}")
     private int circuitBreakerFailureThreshold = 5;
@@ -103,7 +121,7 @@ public class MailService {
         status.put("activeProvider", activeProvider);
         status.put("providerRegistered", provider != null);
         status.put("configured", configured);
-        status.put("circuitBreakerOpen", isCircuitOpen());
+        status.put("circuitBreakerOpen", isCircuitOpenSafe());
         status.put("missingFields", missingFields);
         status.put("details", provider != null ? provider.getSanitizedConfigSummary() : Map.of());
         return Collections.unmodifiableMap(status);
@@ -143,7 +161,7 @@ public class MailService {
             throw new MailDeliveryException(MailErrorType.NOT_CONFIGURED, FRIENDLY_UNAVAILABLE_MSG);
         }
 
-        if (isCircuitOpen()) {
+        if (isCircuitOpenStrict()) {
             log.warn("邮件服务熔断保护生效中，已暂停发送至 {}", EmailVerificationService.maskEmail(recipient));
             recordAudit(SecurityAuditService.EVENT_EMAIL_CODE_FAIL, clientIp, recipient, false,
                     "Mail circuit breaker open");
@@ -151,10 +169,18 @@ public class MailService {
         }
 
         EmailProvider provider = resolveActiveProvider();
-        if (provider == null) {
-            log.error("未找到类型为 [{}] 的邮件服务提供商，可用提供商: {}", getActiveProviderType(), providers.keySet());
+        if (provider == null || !provider.isConfigured()) {
+            if (provider == null) {
+                log.error("未找到类型为 [{}] 的邮件服务提供商，可用提供商: {}", getActiveProviderType(), providers.keySet());
+            } else {
+                log.warn("邮件服务提供商 [{}] 配置不完整，missing={}",
+                        getActiveProviderType(), provider.getMissingConfigFields());
+            }
             throw new MailDeliveryException(MailErrorType.NOT_CONFIGURED, FRIENDLY_UNAVAILABLE_MSG);
         }
+
+        // 仅在确认即将实际调用下游发送提供商时，原子检查并扣减实际 SES 发送额度（失败不退回）
+        acquireActualSesSendQuota(recipient, clientIp);
 
         int effectiveExpireSeconds = expireSeconds > 0 ? expireSeconds : defaultExpireSeconds;
         int expireMinutes = Math.max(1, effectiveExpireSeconds / 60);
@@ -181,8 +207,46 @@ public class MailService {
         }
     }
 
-    private boolean isCircuitOpen() {
-        return rateLimitService != null && rateLimitService.getFlag(CIRCUIT_KEY) != null;
+    private void acquireActualSesSendQuota(String recipient, String clientIp) {
+        if (rateLimitService == null) {
+            return;
+        }
+        List<QuotaSpec> specs = new ArrayList<>(3);
+        if (globalMaxSendsPerMinute > 0) {
+            specs.add(new QuotaSpec(
+                    "rl:mail:sw:ses:global:m", globalMaxSendsPerMinute, Duration.ofMinutes(1), "ses_global_min", QuotaMode.SLIDING_ZSET));
+        }
+        if (globalMaxSendsPerHour > 0) {
+            specs.add(new QuotaSpec(
+                    "rl:mail:sw:ses:global:h", globalMaxSendsPerHour, Duration.ofHours(1), "ses_global_hour", QuotaMode.SLIDING_ZSET));
+        }
+        if (globalMaxSendsPerDay > 0) {
+            specs.add(new QuotaSpec(
+                    "rl:mail:sw:ses:global:d", globalMaxSendsPerDay, Duration.ofDays(1), "ses_global_day", QuotaMode.SLIDING_ZSET));
+        }
+        if (specs.isEmpty()) {
+            return;
+        }
+        BatchRateLimitDecision decision = rateLimitService.tryAcquireAll(specs, failClosedOnRedisError);
+        if (!decision.allowed()) {
+            log.warn("触发实际 SES 全局发送保护限流 dimension={} to={}",
+                    decision.rejectedLabel(), EmailVerificationService.maskEmail(recipient));
+            recordAudit(SecurityAuditService.EVENT_RATE_LIMITED, clientIp, recipient, false,
+                    "Actual SES quota exceeded: " + decision.rejectedLabel());
+            throw new MailDeliveryException(
+                    MailErrorType.SEND_FAILED,
+                    "系统邮件发送保护性限流中，请稍后再试",
+                    decision.retryAfterSeconds()
+            );
+        }
+    }
+
+    private boolean isCircuitOpenStrict() {
+        return rateLimitService != null && rateLimitService.getFlag(CIRCUIT_KEY, failClosedOnRedisError) != null;
+    }
+
+    private boolean isCircuitOpenSafe() {
+        return rateLimitService != null && rateLimitService.getFlag(CIRCUIT_KEY, false) != null;
     }
 
     private void handleProviderFailure(String recipient, String clientIp,
@@ -193,14 +257,18 @@ public class MailService {
             return;
         }
         if (circuitBreakerFailureThreshold > 0) {
-            long fails = rateLimitService.increment(FAIL_WINDOW_KEY, Duration.ofMinutes(5));
-            if (fails >= circuitBreakerFailureThreshold) {
-                rateLimitService.setFlag(CIRCUIT_KEY, "1",
-                        Duration.ofSeconds(Math.max(30L, circuitBreakerCooldownSeconds)));
-                log.error("邮件发送短时间内连续异常 ({} 次)，触发自动暂停保护 {} 秒",
-                        fails, circuitBreakerCooldownSeconds);
-                recordAudit(SecurityAuditService.EVENT_CIRCUIT_BREAKER, clientIp, recipient, false,
-                        "SES/Mail circuit breaker opened after " + fails + " failures");
+            try {
+                long fails = rateLimitService.increment(FAIL_WINDOW_KEY, Duration.ofMinutes(5), false);
+                if (fails >= circuitBreakerFailureThreshold) {
+                    rateLimitService.setFlag(CIRCUIT_KEY, "1",
+                            Duration.ofSeconds(Math.max(30L, circuitBreakerCooldownSeconds)), false);
+                    log.error("邮件发送短时间内连续异常 ({} 次)，触发自动暂停保护 {} 秒",
+                            fails, circuitBreakerCooldownSeconds);
+                    recordAudit(SecurityAuditService.EVENT_CIRCUIT_BREAKER, clientIp, recipient, false,
+                            "SES/Mail circuit breaker opened after " + fails + " failures");
+                }
+            } catch (RuntimeException e) {
+                log.warn("更新邮件熔断计数器异常: {}", e.getMessage());
             }
         }
     }

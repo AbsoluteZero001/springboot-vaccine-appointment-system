@@ -223,6 +223,15 @@
                 </button>
               </div>
             </div>
+            <HumanChallengeBox
+              ref="emailChallengeRef"
+              v-model:captchaCode="emailCaptchaCode"
+              v-model:captchaId="emailCaptchaId"
+              v-model:turnstileToken="emailTurnstileToken"
+              :channel-hint="emailChannelHint"
+              :security-config="securityConfig"
+              :visible="showEmailChallenge"
+            />
             <button class="btn" type="submit" style="width:100%;">确认绑定</button>
           </form>
         </div>
@@ -261,6 +270,15 @@
             <p class="field-hint" style="margin-bottom:14px;">
               系统当前未接入短信服务，绑定后手机号可用于账号登录，验证状态标注为「未短信验证」。
             </p>
+            <HumanChallengeBox
+              ref="phoneChallengeRef"
+              v-model:captchaCode="phoneCaptchaCode"
+              v-model:captchaId="phoneCaptchaId"
+              v-model:turnstileToken="phoneTurnstileToken"
+              :channel-hint="phoneChannelHint"
+              :security-config="securityConfig"
+              :visible="showPhoneChallenge"
+            />
             <button class="btn" type="submit" style="width:100%;">确认保存</button>
           </form>
         </div>
@@ -272,12 +290,13 @@
 </template>
 
 <script setup>
-import {computed, onMounted, reactive, ref} from 'vue'
+import {computed, nextTick, onMounted, reactive, ref} from 'vue'
 import {useRouter} from 'vue-router'
 import {CheckCircle2, Lock, Mail, Phone, ShieldCheck, Upload, X} from 'lucide-vue-next'
 import SiteHeader from '@/components/SiteHeader.vue'
 import SiteFooter from '@/components/SiteFooter.vue'
 import ModalMessage from '@/components/ModalMessage.vue'
+import HumanChallengeBox from '@/components/HumanChallengeBox.vue'
 import {useAuthStore} from '@/stores/auth'
 import api from '@/services/api'
 
@@ -303,6 +322,33 @@ const phoneCodeSending = ref(false)
 const phoneCountdown = ref(0)
 let phoneTimer = null
 const phoneForm = reactive({ currentPassword: '', emailCode: '', phone: '' })
+
+const securityConfig = reactive({
+  turnstileEnabled: false,
+  turnstileMode: 'off',
+  turnstileSiteKey: '',
+  localCaptchaEnabled: true,
+  turnstileFallbackToLocal: true
+})
+const emailCaptchaTriggered = ref(false)
+const phoneCaptchaTriggered = ref(false)
+const emailChannelHint = ref('auto')
+const phoneChannelHint = ref('auto')
+const emailTurnstileToken = ref('')
+const phoneTurnstileToken = ref('')
+const emailCaptchaId = ref('')
+const phoneCaptchaId = ref('')
+const emailCaptchaCode = ref('')
+const phoneCaptchaCode = ref('')
+const emailChallengeRef = ref(null)
+const phoneChallengeRef = ref(null)
+
+const showEmailChallenge = computed(() =>
+  emailCaptchaTriggered.value || (securityConfig.turnstileEnabled && securityConfig.turnstileMode === 'always')
+)
+const showPhoneChallenge = computed(() =>
+  phoneCaptchaTriggered.value || (securityConfig.turnstileEnabled && securityConfig.turnstileMode === 'always')
+)
 
 const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000
 
@@ -432,6 +478,10 @@ function openEmailModal() {
   emailBindForm.currentPassword = ''
   emailBindForm.email = auth.currentUser?.email || ''
   emailBindForm.emailCode = ''
+  emailTurnstileToken.value = ''
+  emailCaptchaId.value = ''
+  emailCaptchaCode.value = ''
+  emailCaptchaTriggered.value = false
   showEmailModal.value = true
 }
 
@@ -442,12 +492,25 @@ async function sendEmailBindCode() {
   }
   emailCodeSending.value = true
   try {
-    const res = await auth.sendEmailCode(emailBindForm.email.trim(), 'EMAIL_BIND')
+    const res = await auth.sendEmailCode(emailBindForm.email.trim(), 'EMAIL_BIND', {
+      turnstileToken: emailTurnstileToken.value,
+      captchaId: emailCaptchaId.value,
+      captchaCode: emailCaptchaCode.value
+    })
     if (res.error) {
+      if (res.captchaRequired) {
+        emailCaptchaTriggered.value = true
+        if (res.challengeChannel) emailChannelHint.value = res.challengeChannel
+        await nextTick()
+        emailChallengeRef.value?.refresh()
+      }
       showAlert(res.error, 'error')
       if (res.retryAfter > 0) startLocalCountdown(emailCountdown, res.retryAfter, (t) => { emailTimer = t }, emailTimer)
       return
     }
+    emailTurnstileToken.value = ''
+    emailCaptchaId.value = ''
+    emailCaptchaCode.value = ''
     showAlert(`验证码已发送至 ${res.maskedEmail}`, 'success')
     startLocalCountdown(emailCountdown, res.resendAfter || 60, (t) => { emailTimer = t }, emailTimer)
   } finally {
@@ -459,12 +522,25 @@ async function submitEmailBind() {
   const res = await auth.bindEmail({
     currentPassword: emailBindForm.currentPassword,
     email: emailBindForm.email.trim(),
-    emailCode: emailBindForm.emailCode.trim()
+    emailCode: emailBindForm.emailCode.trim(),
+    turnstileToken: emailTurnstileToken.value || undefined,
+    captchaId: emailCaptchaId.value || undefined,
+    captchaCode: emailCaptchaCode.value || undefined
   })
   if (res.error) {
+    if (res.captchaRequired) {
+      emailCaptchaTriggered.value = true
+      if (res.challengeChannel) emailChannelHint.value = res.challengeChannel
+      await nextTick()
+      emailChallengeRef.value?.refresh()
+    }
     showAlert(res.error, 'error')
     return
   }
+  emailTurnstileToken.value = ''
+  emailCaptchaId.value = ''
+  emailCaptchaCode.value = ''
+  emailCaptchaTriggered.value = false
   showEmailModal.value = false
   showAlert('邮箱绑定并验证成功')
 }
@@ -473,6 +549,10 @@ function openPhoneModal() {
   phoneForm.currentPassword = ''
   phoneForm.emailCode = ''
   phoneForm.phone = userForm.phone || ''
+  phoneTurnstileToken.value = ''
+  phoneCaptchaId.value = ''
+  phoneCaptchaCode.value = ''
+  phoneCaptchaTriggered.value = false
   showPhoneModal.value = true
 }
 
@@ -483,12 +563,25 @@ async function sendPhoneChangeCode() {
   }
   phoneCodeSending.value = true
   try {
-    const res = await auth.sendEmailCode(auth.currentUser.email, 'PHONE_CHANGE')
+    const res = await auth.sendEmailCode(auth.currentUser.email, 'PHONE_CHANGE', {
+      turnstileToken: phoneTurnstileToken.value,
+      captchaId: phoneCaptchaId.value,
+      captchaCode: phoneCaptchaCode.value
+    })
     if (res.error) {
+      if (res.captchaRequired) {
+        phoneCaptchaTriggered.value = true
+        if (res.challengeChannel) phoneChannelHint.value = res.challengeChannel
+        await nextTick()
+        phoneChallengeRef.value?.refresh()
+      }
       showAlert(res.error, 'error')
       if (res.retryAfter > 0) startLocalCountdown(phoneCountdown, res.retryAfter, (t) => { phoneTimer = t }, phoneTimer)
       return
     }
+    phoneTurnstileToken.value = ''
+    phoneCaptchaId.value = ''
+    phoneCaptchaCode.value = ''
     showAlert(`安全验证码已发送至 ${res.maskedEmail}`, 'success')
     startLocalCountdown(phoneCountdown, res.resendAfter || 60, (t) => { phoneTimer = t }, phoneTimer)
   } finally {
@@ -506,7 +599,10 @@ async function submitPhoneUpdate() {
     const res = await api.put(`/users/${auth.currentUser.id}/phone`, {
       currentPassword: phoneForm.currentPassword,
       emailCode: phoneForm.emailCode.trim(),
-      phone: cleanPhone
+      phone: cleanPhone,
+      turnstileToken: phoneTurnstileToken.value || undefined,
+      captchaId: phoneCaptchaId.value || undefined,
+      captchaCode: phoneCaptchaCode.value || undefined
     })
     const finalPhone = res.data.phone || cleanPhone
     userForm.phone = finalPhone
@@ -515,10 +611,21 @@ async function submitPhoneUpdate() {
       auth.currentUser.phoneVerified = res.data.phoneVerified ?? 0
       localStorage.setItem('user', JSON.stringify(auth.currentUser))
     }
+    phoneTurnstileToken.value = ''
+    phoneCaptchaId.value = ''
+    phoneCaptchaCode.value = ''
+    phoneCaptchaTriggered.value = false
     showPhoneModal.value = false
     showAlert(res.data.message || '手机号已更新')
   } catch (error) {
-    showAlert(error.response?.data?.error || '手机号变更失败', 'error')
+    const data = error.response?.data
+    if (data?.captchaRequired) {
+      phoneCaptchaTriggered.value = true
+      if (data.challengeChannel) phoneChannelHint.value = data.challengeChannel
+      await nextTick()
+      phoneChallengeRef.value?.refresh()
+    }
+    showAlert(data?.error || data?.message || '手机号变更失败', 'error')
   }
 }
 
@@ -594,12 +701,18 @@ async function submitVerify() {
   }
 }
 
-onMounted(() => {
+onMounted(async () => {
   if (!auth.isUser) {
     router.replace('/')
     return
   }
   loadProfile()
+  const cfg = await auth.getSecurityConfig()
+  securityConfig.turnstileEnabled = Boolean(cfg.turnstileEnabled)
+  securityConfig.turnstileMode = cfg.turnstileMode || 'off'
+  securityConfig.turnstileSiteKey = cfg.turnstileSiteKey || ''
+  securityConfig.localCaptchaEnabled = cfg.localCaptchaEnabled !== false
+  securityConfig.turnstileFallbackToLocal = cfg.turnstileFallbackToLocal !== false
 })
 </script>
 

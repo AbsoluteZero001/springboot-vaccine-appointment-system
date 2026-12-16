@@ -20,6 +20,7 @@ class EmailVerificationServiceTest {
         ReflectionTestUtils.setField(service, "resendIntervalSeconds", 60L);
         ReflectionTestUtils.setField(service, "maxSendsPerHour", 5);
         ReflectionTestUtils.setField(service, "maxSendsPerIpPerHour", 20);
+        ReflectionTestUtils.setField(service, "failClosedOnRedisError", false);
     }
 
     @Test
@@ -55,6 +56,7 @@ class EmailVerificationServiceTest {
         ReflectionTestUtils.setField(shortLived, "resendIntervalSeconds", 0L);
         ReflectionTestUtils.setField(shortLived, "maxSendsPerHour", 5);
         ReflectionTestUtils.setField(shortLived, "maxSendsPerIpPerHour", 20);
+        ReflectionTestUtils.setField(shortLived, "failClosedOnRedisError", false);
 
         String code = shortLived.createCode("expire@qq.com", "10.0.0.1").code();
         EmailVerificationService.VerifyResult result = shortLived.verifyAndConsume("expire@qq.com", code);
@@ -104,29 +106,32 @@ class EmailVerificationServiceTest {
     }
 
     @Test
-    void discardReleasesCodeAndQuota() {
-        assertTrue(service.createCode("user@example.com", "10.0.0.1").success());
-        service.discard("user@example.com", "10.0.0.1");
+    void invalidateCodeDeletesCodeWithoutRefundingQuotaOrCooldown() {
+        EmailVerificationService.SendCodeResult first = service.createCode("user@example.com", "10.0.0.1");
+        assertTrue(first.success());
+        service.invalidateCode(EmailVerificationService.VerificationPurpose.REGISTER, "user@example.com");
 
-        // 回滚后可立即重新发送，且不进入冷却
+        // 作废后旧验证码不可再校验通过
+        assertFalse(service.verifyAndConsume("user@example.com", first.code()).success());
+
+        // 冷却与限流配额绝不退回，禁止通过作废/失败无限重试
         EmailVerificationService.SendCodeResult retry = service.createCode("user@example.com", "10.0.0.1");
-        assertTrue(retry.success());
+        assertFalse(retry.success());
+        assertTrue(retry.retryAfterSeconds() > 0);
     }
 
     @Test
-    void capsSendsPerEmailPerHour() {
-        for (int i = 0; i < 5; i++) {
-            assertTrue(service.createCode("user@example.com", "10.0.0.1").success());
-            service.discard("user@example.com", "10.0.0.1");
-        }
-        // discard 会退回配额，所以仍能发送；直接连续占用配额测试上限
+    void capsSendsPerEmailPerHourWithoutQuotaRefundOnDiscard() {
         EmailVerificationService service2 = new EmailVerificationService();
         ReflectionTestUtils.setField(service2, "codeExpireSeconds", 600L);
         ReflectionTestUtils.setField(service2, "resendIntervalSeconds", 0L);
         ReflectionTestUtils.setField(service2, "maxSendsPerHour", 2);
         ReflectionTestUtils.setField(service2, "maxSendsPerIpPerHour", 100);
+        ReflectionTestUtils.setField(service2, "failClosedOnRedisError", false);
 
         assertTrue(service2.createCode("cap@example.com", "10.0.0.2").success());
+        // 即使调用兼容 discard()，配额也不会被退回
+        service2.discard("cap@example.com", "10.0.0.2");
         assertTrue(service2.createCode("cap@example.com", "10.0.0.2").success());
         EmailVerificationService.SendCodeResult third = service2.createCode("cap@example.com", "10.0.0.2");
         assertFalse(third.success());
@@ -140,6 +145,7 @@ class EmailVerificationServiceTest {
         ReflectionTestUtils.setField(ipLimited, "resendIntervalSeconds", 0L);
         ReflectionTestUtils.setField(ipLimited, "maxSendsPerHour", 10);
         ReflectionTestUtils.setField(ipLimited, "maxSendsPerIpPerHour", 2);
+        ReflectionTestUtils.setField(ipLimited, "failClosedOnRedisError", false);
 
         assertTrue(ipLimited.createCode("a@qq.com", "192.168.1.50").success());
         assertTrue(ipLimited.createCode("b@163.com", "192.168.1.50").success());

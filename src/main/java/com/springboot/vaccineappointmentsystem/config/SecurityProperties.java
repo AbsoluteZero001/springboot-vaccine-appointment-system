@@ -30,22 +30,31 @@ public class SecurityProperties {
 
     private RateLimit rateLimit = new RateLimit();
     private Turnstile turnstile = new Turnstile();
+    private Captcha captcha = new Captcha();
+    private RiskControl riskControl = new RiskControl();
 
     @Data
     public static class RateLimit {
         private boolean enabled = true;
         private int globalApiIpPerMinute = 120;
+        private int loginIpRequestsPerMinute = 10;
         private int loginIpFailuresPerMinute = 10;
         private long loginIpCooldownSeconds = 60;
         private int loginAccountIpFailuresMax = 5;
         private int loginAccountGlobalRiskThreshold = 15;
-        private int registerIpPerHour = 5;
+        private int registerIpPer10Minutes = 5;
+        private int registerIpPerHour = 10;
         private int registerDevicePerHour = 5;
-        private int emailCodeIpPerMinute = 3;
-        private int emailCodeIpPerHour = 10;
         private int verifyCodeIpMaxFailuresPerHour = 30;
+        private int passwordResetIpPer10Minutes = 3;
+        private int passwordResetEmailPer10Minutes = 5;
         private int passwordResetIpPerHour = 10;
         private int passwordChangeUserPerHour = 10;
+        private int emailBindUserPer10Minutes = 5;
+        private int emailBindIpPer10Minutes = 10;
+        private int phoneChangeUserPer10Minutes = 5;
+        private int phoneChangeIpPer10Minutes = 10;
+        private int captchaIpPerMinute = 30;
     }
 
     @Data
@@ -53,6 +62,7 @@ public class SecurityProperties {
         private boolean enabled = false;
         /** off / adaptive / always */
         private String mode = "adaptive";
+        private boolean fallbackToLocalCaptcha = true;
         private String siteKey = "";
         private String secretKey = "";
         private String verifyUrl = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
@@ -61,5 +71,60 @@ public class SecurityProperties {
         private int riskRegisterIpThreshold = 2;
         private int riskLoginIpFailureThreshold = 3;
         private int riskLoginAccountFailureThreshold = 5;
+    }
+
+    @Data
+    public static class Captcha {
+        private boolean enabled = true;
+        private long expireSeconds = 120;
+        private int codeLength = 4;
+        private boolean failClosedOnRedisError = true;
+    }
+
+    @Data
+    public static class RiskControl {
+        private boolean enabled = true;
+        private int challengeThreshold = 40;
+        private int blockThreshold = 80;
+        private long blockCooldownSeconds = 120;
+        private long natPassSeconds = 300;
+        private int ipDistinctEmailsThreshold = 3;
+        private int ipDistinctEmailsScore = 25;
+        private int sendWithoutRegisterThreshold = 3;
+        private int sendWithoutRegisterScore = 30;
+        private int randomEmailPrefixScore = 20;
+        private int registerFailThreshold = 3;
+        private int highRegisterFailScore = 25;
+        private int deviceEmailSwitchThreshold = 3;
+        private int deviceEmailSwitchScore = 15;
+        private int disposableEmailScore = 60;
+        private int missingOrAnomalousUserAgentScore = 10;
+        private boolean blockDisposableEmail = true;
+        private List<String> disposableEmailDomains = new ArrayList<>(List.of(
+                "mailinator.com",
+                "guerrillamail.com",
+                "guerrillamail.net",
+                "guerrillamail.org",
+                "10minutemail.com",
+                "10minutemail.net",
+                "tempmail.com",
+                "tempmail.net",
+                "temp-mail.org",
+                "yopmail.com",
+                "yopmail.fr",
+                "yopmail.net",
+                "throwawaymail.com",
+                "sharklasers.com",
+                "trashmail.com",
+                "getnada.com",
+                "mohmal.com",
+                "dispostable.com",
+                "maildrop.cc",
+                "fakeinbox.com",
+                "mintemail.com",
+                "emailondeck.com",
+                "mytemp.email",
+                "burnermail.io"
+        ));
     }
 }

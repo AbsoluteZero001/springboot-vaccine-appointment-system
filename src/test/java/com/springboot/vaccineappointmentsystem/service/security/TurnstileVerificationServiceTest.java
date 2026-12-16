@@ -33,8 +33,11 @@ class TurnstileVerificationServiceTest {
         assertFalse(service.isRequiredForRegister("198.51.100.5"));
 
         // 触发风控阈值后要求人机验证
-        limiter.increment("rl:reg:ip:198.51.100.5", Duration.ofHours(1));
-        limiter.increment("rl:reg:ip:198.51.100.5", Duration.ofHours(1));
+        var regSpec = java.util.List.of(new RateLimitService.QuotaSpec(
+                "rl:reg:sw:ip:10m:198.51.100.5", 10, Duration.ofMinutes(10),
+                "reg_ip_10m", RateLimitService.QuotaMode.SLIDING_ZSET));
+        limiter.tryAcquireAll(regSpec, false);
+        limiter.tryAcquireAll(regSpec, false);
         assertTrue(service.isRequiredForRegister("198.51.100.5"));
 
         assertFalse(service.verify("", "198.51.100.5").success());

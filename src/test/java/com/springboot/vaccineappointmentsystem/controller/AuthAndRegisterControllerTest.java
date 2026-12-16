@@ -50,7 +50,10 @@ class AuthAndRegisterControllerTest {
         ReflectionTestUtils.setField(emailVerificationService, "codeExpireSeconds", 600L);
         ReflectionTestUtils.setField(emailVerificationService, "resendIntervalSeconds", 60L);
         ReflectionTestUtils.setField(emailVerificationService, "maxSendsPerHour", 5);
+        ReflectionTestUtils.setField(emailVerificationService, "maxSendsPerIpPerMinute", 20);
+        ReflectionTestUtils.setField(emailVerificationService, "maxSendsPerIpPer10Minutes", 20);
         ReflectionTestUtils.setField(emailVerificationService, "maxSendsPerIpPerHour", 20);
+        ReflectionTestUtils.setField(emailVerificationService, "failClosedOnRedisError", false);
 
         mailService = mock(MailService.class);
         sysUserRepository = mock(SysUserRepository.class);
@@ -195,16 +198,11 @@ class AuthAndRegisterControllerTest {
     }
 
     @Test
-    void rollsBackCodeAndQuotaWhenTencentCloudSdkFailsThenAllowsImmediateRetry() throws Exception {
+    void invalidatesCodeAndPreservesQuotaWhenTencentCloudSdkFails() throws Exception {
         SesClient sesClient = mock(SesClient.class);
-        SendEmailResponse okResp = new SendEmailResponse();
-        okResp.setMessageId("msg-retry-ok");
-        okResp.setRequestId("req-retry-ok");
 
         when(sesClient.SendEmail(any(SendEmailRequest.class)))
-                .thenThrow(new TencentCloudSDKException("Rate limit", "req-rate", "RequestLimitExceeded"))
-                .thenThrow(new TencentCloudSDKException("", new SocketTimeoutException("Read timed out")))
-                .thenReturn(okResp);
+                .thenThrow(new TencentCloudSDKException("Rate limit", "req-rate", "RequestLimitExceeded"));
 
         TencentCloudEmailProvider tencentProvider = createTencentProviderWithMockSdk(sesClient);
         ReflectionTestUtils.setField(tencentProvider, "secretId", "AKIDdemo");
@@ -219,6 +217,7 @@ class AuthAndRegisterControllerTest {
         ReflectionTestUtils.setField(realMailService, "enabled", true);
         ReflectionTestUtils.setField(realMailService, "providerType", "tencent");
         ReflectionTestUtils.setField(realMailService, "defaultExpireSeconds", 600);
+        ReflectionTestUtils.setField(realMailService, "failClosedOnRedisError", false);
 
         AuthController controller = new AuthController();
         ReflectionTestUtils.setField(controller, "authenticationManager", mock(AuthenticationManager.class));
@@ -230,7 +229,7 @@ class AuthAndRegisterControllerTest {
 
         MockMvc mvcWithRealMail = MockMvcBuilders.standaloneSetup(controller).build();
 
-        // 1. 腾讯云限流失败 -> 返回 503，绝不误报成功，且回滚验证码与配额
+        // 1. 腾讯云限流失败 -> 返回 503，绝不误报成功，且不泄露密钥
         mvcWithRealMail.perform(post("/api/auth/email-code")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"retry-user@gmail.com\"}"))
@@ -238,21 +237,15 @@ class AuthAndRegisterControllerTest {
                 .andExpect(jsonPath("$.errorCode").value("SEND_FAILED"))
                 .andExpect(content().string(not(containsString("SecretDemo"))));
 
-        // 2. 腾讯云网络超时 -> 再次返回 503 并回滚，不触发 429 冷却
+        // 2. 发送失败后冷却与配额仍然生效，立即重试被 429 拦截且不再调用 SES
         mvcWithRealMail.perform(post("/api/auth/email-code")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"retry-user@gmail.com\"}"))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.errorCode").value("SEND_FAILED"))
-                .andExpect(content().string(not(containsString("SecretDemo"))));
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().exists("Retry-After"))
+                .andExpect(jsonPath("$.retryAfter").isNumber());
 
-        // 3. 回滚后用户可立即重试并成功发信（不会触发 429 冷却）
-        mvcWithRealMail.perform(post("/api/auth/email-code")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"retry-user@gmail.com\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").value(200))
-                .andExpect(jsonPath("$.message").value("验证码已发送"));
+        verify(sesClient, times(1)).SendEmail(any(SendEmailRequest.class));
     }
 
     private static TencentCloudEmailProvider createTencentProviderWithMockSdk(SesClient sesClient) throws Exception {

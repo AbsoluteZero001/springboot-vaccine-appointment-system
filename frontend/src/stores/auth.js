@@ -89,12 +89,47 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function login(account, password, turnstileToken = null) {
+  function normalizeErrorPayload(data, fallbackMessage) {
+    if (!data) {
+      return {error: fallbackMessage}
+    }
+    const errorCode = data.errorCode
+    let message = data.error || data.message || fallbackMessage
+    if (errorCode === 'NOT_CONFIGURED' || /MAIL_[A-Z_]+|TENCENT_SES_[A-Z_]+|\u6388\u6743\u7801/.test(message)) {
+      message = '系统邮件服务暂不可用，请稍后再试或联系管理员'
+    }
+    return {
+      ...data,
+      error: message,
+      errorCode,
+      retryAfter: data.retryAfter,
+      captchaRequired: Boolean(data.captchaRequired),
+      challengeChannel: data.challengeChannel || '',
+      turnstileSiteKey: data.turnstileSiteKey || ''
+    }
+  }
+
+  function appendChallengeFields(payload, challenge) {
+    if (!challenge) return
+    if (typeof challenge === 'string') {
+      if (challenge) payload.turnstileToken = challenge
+      return
+    }
+    if (challenge.turnstileToken) {
+      payload.turnstileToken = challenge.turnstileToken
+    }
+    if (challenge.captchaId) {
+      payload.captchaId = challenge.captchaId
+    }
+    if (challenge.captchaCode) {
+      payload.captchaCode = challenge.captchaCode
+    }
+  }
+
+  async function login(account, password, challenge = null) {
     try {
       const payload = {account, password}
-      if (turnstileToken) {
-        payload.turnstileToken = turnstileToken
-      }
+      appendChallengeFields(payload, challenge)
       const response = await api.post('/auth/login', payload)
       const body = response.data
       if (body.data && body.data.token) {
@@ -105,7 +140,7 @@ export const useAuthStore = defineStore('auth', () => {
       return body
     } catch (error) {
       if (error.response?.data) {
-        return error.response.data
+        return normalizeErrorPayload(error.response.data, '登录失败，请稍后重试')
       }
       return {error: '网络连接失败，请稍后重试'}
     }
@@ -117,19 +152,17 @@ export const useAuthStore = defineStore('auth', () => {
       return {message: response.data?.message || '注册成功'}
     } catch (error) {
       if (error.response?.data) {
-        return error.response.data
+        return normalizeErrorPayload(error.response.data, '注册失败，请稍后重试')
       }
       return {error: '网络连接失败，请稍后重试'}
     }
   }
 
   // 发送邮箱验证码（支持 REGISTER / PASSWORD_RESET / EMAIL_BIND / PHONE_CHANGE）
-  async function sendEmailCode(email, purpose = 'REGISTER', turnstileToken = null) {
+  async function sendEmailCode(email, purpose = 'REGISTER', challenge = null) {
     try {
       const payload = {email, purpose}
-      if (turnstileToken) {
-        payload.turnstileToken = turnstileToken
-      }
+      appendChallengeFields(payload, challenge)
       const response = await api.post('/auth/email-code', payload)
       const body = response.data
       if (body?.code !== 200 || !body?.data) {
@@ -143,20 +176,8 @@ export const useAuthStore = defineStore('auth', () => {
         message: body.message || '验证码已发送'
       }
     } catch (error) {
-      const data = error.response?.data
-      if (data) {
-        const errorCode = data.errorCode
-        let message = data.error || data.message || '验证码发送失败，请稍后重试'
-        if (errorCode === 'NOT_CONFIGURED' || /MAIL_[A-Z_]+|TENCENT_SES_[A-Z_]+|\u6388\u6743\u7801/.test(message)) {
-          message = '系统邮件服务暂不可用，请稍后再试或联系管理员'
-        }
-        return {
-          error: message,
-          errorCode,
-          retryAfter: data.retryAfter,
-          captchaRequired: Boolean(data.captchaRequired),
-          turnstileSiteKey: data.turnstileSiteKey || ''
-        }
+      if (error.response?.data) {
+        return normalizeErrorPayload(error.response.data, '验证码发送失败，请稍后重试')
       }
       return {error: '网络连接失败，请稍后重试'}
     }
@@ -168,7 +189,7 @@ export const useAuthStore = defineStore('auth', () => {
       return {message: response.data?.message || '密码重置成功'}
     } catch (error) {
       if (error.response?.data) {
-        return error.response.data
+        return normalizeErrorPayload(error.response.data, '密码重置失败，请稍后重试')
       }
       return {error: '网络连接失败，请稍后重试'}
     }
@@ -184,7 +205,7 @@ export const useAuthStore = defineStore('auth', () => {
       return {message: response.data?.message || '密码修改成功'}
     } catch (error) {
       if (error.response?.data) {
-        return error.response.data
+        return normalizeErrorPayload(error.response.data, '密码修改失败，请稍后重试')
       }
       return {error: '网络连接失败，请稍后重试'}
     }
@@ -204,7 +225,7 @@ export const useAuthStore = defineStore('auth', () => {
       return {message: response.data?.message || '邮箱绑定成功'}
     } catch (error) {
       if (error.response?.data) {
-        return error.response.data
+        return normalizeErrorPayload(error.response.data, '邮箱绑定失败，请稍后重试')
       }
       return {error: '网络连接失败，请稍后重试'}
     }
@@ -213,9 +234,30 @@ export const useAuthStore = defineStore('auth', () => {
   async function getSecurityConfig() {
     try {
       const response = await api.get('/auth/security-config')
-      return response.data || {turnstileEnabled: false, turnstileMode: 'off', turnstileSiteKey: ''}
+      return response.data || {
+        turnstileEnabled: false,
+        turnstileMode: 'off',
+        turnstileSiteKey: '',
+        localCaptchaEnabled: true,
+        turnstileFallbackToLocal: true
+      }
     } catch {
-      return {turnstileEnabled: false, turnstileMode: 'off', turnstileSiteKey: ''}
+      return {
+        turnstileEnabled: false,
+        turnstileMode: 'off',
+        turnstileSiteKey: '',
+        localCaptchaEnabled: true,
+        turnstileFallbackToLocal: true
+      }
+    }
+  }
+
+  async function getCaptcha() {
+    try {
+      const response = await api.get('/auth/captcha')
+      return response.data?.data || null
+    } catch {
+      return null
     }
   }
 
@@ -289,6 +331,7 @@ export const useAuthStore = defineStore('auth', () => {
     changePassword,
     bindEmail,
     getSecurityConfig,
+    getCaptcha,
     verifySession
   }
 })
