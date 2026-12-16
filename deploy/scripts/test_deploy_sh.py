@@ -270,7 +270,41 @@ PYSHIM
         )
         _write_exec_file(
             os.path.join(shim_bin, "install"),
-            '#!/usr/bin/env bash\nexec /usr/bin/install "$@"\n',
+            f'''#!/usr/bin/env bash
+"{python_u}" - "$@" << 'PYSHIM'
+import os, shutil, sys
+args = sys.argv[1:]
+is_dir = "-d" in args
+mode = "755"
+paths = []
+i = 0
+while i < len(args):
+    item = args[i]
+    if item in ("-o", "-g", "-m"):
+        if i + 1 >= len(args):
+            sys.exit(2)
+        if item == "-m":
+            mode = args[i + 1]
+        i += 2
+        continue
+    if item in ("-d", "-p", "-v"):
+        i += 1
+        continue
+    paths.append(item)
+    i += 1
+if is_dir:
+    for target in paths:
+        os.makedirs(target, exist_ok=True)
+        os.chmod(target, int(mode, 8))
+else:
+    if len(paths) < 2:
+        sys.exit(2)
+    source, target = paths[-2], paths[-1]
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    shutil.copyfile(source, target)
+    os.chmod(target, int(mode, 8))
+PYSHIM
+''',
         )
         _write_exec_file(
             os.path.join(shim_bin, "nginx"),
