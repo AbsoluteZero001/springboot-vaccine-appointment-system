@@ -150,12 +150,14 @@ def validate_updates_payload(updates: Any) -> Tuple[bool, Dict[str, str], str]:
     # If an explicit enable is requested, both SES credentials are mandatory.
     # If mail is explicitly disabled, SES credentials must not be changed in the same
     # payload; the existing VPS values remain untouched.
-    mail_enabled = cleaned.get("MAIL_ENABLED", "true").lower()
+    mail_enabled = cleaned.get("MAIL_ENABLED")
     has_ses_credentials = any(key in cleaned for key in SECRET_UPDATE_KEYS)
     if mail_enabled == "true" and not SECRET_UPDATE_KEYS.issubset(cleaned.keys()):
         return False, {}, "Both TENCENT_SES_SECRET_ID and TENCENT_SES_SECRET_KEY are required when MAIL_ENABLED=true."
     if mail_enabled == "false" and has_ses_credentials:
         return False, {}, "SES credentials cannot be updated while MAIL_ENABLED=false; existing VPS credentials must be preserved."
+    if mail_enabled is None and has_ses_credentials and not SECRET_UPDATE_KEYS.issubset(cleaned.keys()):
+        return False, {}, "Both TENCENT_SES_SECRET_ID and TENCENT_SES_SECRET_KEY are required for SES credential updates."
 
     return True, cleaned, ""
 
