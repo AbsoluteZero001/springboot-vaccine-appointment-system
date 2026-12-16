@@ -95,11 +95,23 @@ openssl pkey -in ci-artifact-signing.key -pubout -out ci-artifact-signing.pub
 # 2. 安装 Root 独占公钥、固定程序与目录（deploy 用户不可读写）
 sudo install -d -o root -g root -m 0700 /etc/vaccine-deploy /var/lib/vaccine-deploy
 sudo install -o root -g root -m 0600 ci-artifact-signing.pub /etc/vaccine-deploy/ci-artifact-signing.pub
+# 生产切换前先备份现有三个 root-owned 部署辅助程序；以下替换必须来自已审查、已合并的 main commit。
+sudo install -d -o root -g root -m 0700 /root/vaccine-deploy-helper-backups
+sudo cp -a /usr/local/sbin/vaccine-env-sync.py /root/vaccine-deploy-helper-backups/vaccine-env-sync.py.before-nginx
+sudo cp -a /usr/local/sbin/vaccine-artifact-guard.py /root/vaccine-deploy-helper-backups/vaccine-artifact-guard.py.before-nginx
+sudo cp -a /opt/evezero/projects/vaccine-appointment-system/deploy.sh /root/vaccine-deploy-helper-backups/deploy.sh.before-nginx
+
+# 先在临时目录编译/语法检查，再一次性替换三件配套程序；不要只更新其中一个。
+python3 -m py_compile deploy/scripts/vaccine-env-sync.py deploy/scripts/vaccine-artifact-guard.py
+bash -n deploy/scripts/deploy.sh
 sudo install -o root -g root -m 0700 deploy/scripts/vaccine-env-sync.py /usr/local/sbin/vaccine-env-sync.py
 sudo install -o root -g root -m 0700 deploy/scripts/vaccine-artifact-guard.py /usr/local/sbin/vaccine-artifact-guard.py
 sudo install -o root -g root -m 0700 deploy/scripts/deploy.sh /opt/evezero/projects/vaccine-appointment-system/deploy.sh
 sudo install -d -o root -g root -m 0700 /opt/evezero/projects/vaccine-appointment-system/.root-staging
 sudo install -d -o root -g root -m 0755 /opt/evezero/projects/vaccine-appointment-system/backend /opt/evezero/projects/vaccine-appointment-system/frontend
+# 当前生产站点必须保留 /api/ 中的 limit_req 与 429 指令；只由 deploy.sh 管理 conf.d 中的独立 vaccine-rate-limit.conf，不覆盖 sites-enabled 及其他站点配置。
+sudo grep -nE 'limit_req zone=vaccine_email_code_ip burst=5 nodelay;|limit_req_status 429;' /etc/nginx/sites-enabled/vaccine.evezero.cn
+
 
 # 3. 若 VPS 尚未安装 python3 cryptography，可选安装 python3-cryptography（不安装时将自动回退调用 openssl pkeyutl 验证 Ed25519）
 command -v openssl >/dev/null && openssl version
