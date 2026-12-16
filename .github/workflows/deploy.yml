@@ -391,10 +391,6 @@ jobs:
           ECS_PORT: ${{ secrets.ECS_PORT }}
           ECS_USER: ${{ secrets.ECS_USER }}
           ECS_SSH_KNOWN_HOSTS: ${{ secrets.ECS_SSH_KNOWN_HOSTS || vars.ECS_SSH_KNOWN_HOSTS || '' }}
-          MAIL_ENABLED: ${{ secrets.MAIL_ENABLED || vars.MAIL_ENABLED || 'true' }}
-          MAIL_PROVIDER: ${{ secrets.MAIL_PROVIDER || vars.MAIL_PROVIDER || 'tencent' }}
-          TENCENT_SES_SECRET_ID: ${{ secrets.TENCENT_SES_SECRET_ID || '' }}
-          TENCENT_SES_SECRET_KEY: ${{ secrets.TENCENT_SES_SECRET_KEY || '' }}
           CI_ARTIFACT_SIGNING_PRIVATE_KEY: ${{ secrets.CI_ARTIFACT_SIGNING_PRIVATE_KEY || '' }}
         run: |
           set -euo pipefail
@@ -413,44 +409,12 @@ jobs:
           python3 - << 'PYEOF'
           import os, sys
 
-          placeholders = ("dummy-", "your-", "change-me", "替换为", "example")
-
-          def check_secret_value(name: str, val: str):
-              if not val.strip():
-                  print(f"ERROR: GitHub production Environment secret {name} is missing or empty.", file=sys.stderr)
-                  sys.exit(1)
-              if "\n" in val or "\r" in val or "\x00" in val:
-                  print(f"ERROR: {name} contains illegal control or newline characters.", file=sys.stderr)
-                  sys.exit(1)
-              if any(ch.isspace() for ch in val.strip()):
-                  print(f"ERROR: {name} must not contain whitespace.", file=sys.stderr)
-                  sys.exit(1)
-              lower = val.strip().lower()
-              if any(p in lower for p in placeholders):
-                  print(f"ERROR: {name} appears to be a placeholder value.", file=sys.stderr)
-                  sys.exit(1)
-
-          mail_enabled = os.environ.get("MAIL_ENABLED", "true").strip().lower()
-          if mail_enabled != "true":
-              print("ERROR: MAIL_ENABLED must be 'true' for production Tencent SES deployment.", file=sys.stderr)
-              sys.exit(1)
-
-          provider = os.environ.get("MAIL_PROVIDER", "tencent").strip().lower()
-          if provider != "tencent":
-              print("ERROR: MAIL_PROVIDER must be 'tencent' for production Tencent SES deployment.", file=sys.stderr)
-              sys.exit(1)
-
-          sid = os.environ.get("TENCENT_SES_SECRET_ID", "")
-          skey = os.environ.get("TENCENT_SES_SECRET_KEY", "")
-          check_secret_value("TENCENT_SES_SECRET_ID", sid)
-          check_secret_value("TENCENT_SES_SECRET_KEY", skey)
-
           signing_key = os.environ.get("CI_ARTIFACT_SIGNING_PRIVATE_KEY", "")
           if "BEGIN PRIVATE KEY" not in signing_key and "BEGIN ENCRYPTED PRIVATE KEY" not in signing_key:
               print("ERROR: CI_ARTIFACT_SIGNING_PRIVATE_KEY must be a PKCS#8 Ed25519 PEM private key.", file=sys.stderr)
               sys.exit(1)
 
-          print("Deployment SSH secrets, pinned host key presence, SES secrets, and Ed25519 signing key PASSED.")
+          print("Deployment SSH secrets, pinned host key presence, and Ed25519 signing key PASSED.")
           PYEOF
 
       - name: Configure SSH with pinned known_hosts
@@ -499,28 +463,19 @@ jobs:
             -o ConnectTimeout=10 \
             "$ECS_USER@$ECS_HOST" "echo 'SSH connection OK (pinned host key verified)'"
 
-      - name: Sync SES secrets and Ed25519-signed CI manifest via JSON STDIN
+      - name: Validate existing production environment and Ed25519-signed CI manifest via JSON STDIN
         shell: bash
         env:
           ECS_HOST: ${{ secrets.ECS_HOST }}
           ECS_PORT: ${{ secrets.ECS_PORT }}
           ECS_USER: ${{ secrets.ECS_USER }}
-          MAIL_ENABLED: ${{ secrets.MAIL_ENABLED || vars.MAIL_ENABLED || 'true' }}
-          MAIL_PROVIDER: ${{ secrets.MAIL_PROVIDER || vars.MAIL_PROVIDER || 'tencent' }}
-          TENCENT_SES_SECRET_ID: ${{ secrets.TENCENT_SES_SECRET_ID || '' }}
-          TENCENT_SES_SECRET_KEY: ${{ secrets.TENCENT_SES_SECRET_KEY || '' }}
-          TENCENT_SES_REGION: ${{ secrets.TENCENT_SES_REGION || vars.TENCENT_SES_REGION || '' }}
-          TENCENT_SES_ENDPOINT: ${{ secrets.TENCENT_SES_ENDPOINT || vars.TENCENT_SES_ENDPOINT || '' }}
-          TENCENT_SES_FROM: ${{ secrets.TENCENT_SES_FROM || vars.TENCENT_SES_FROM || '' }}
-          TENCENT_SES_FROM_NAME: ${{ secrets.TENCENT_SES_FROM_NAME || vars.TENCENT_SES_FROM_NAME || '' }}
-          TENCENT_SES_TEMPLATE_ID: ${{ secrets.TENCENT_SES_TEMPLATE_ID || vars.TENCENT_SES_TEMPLATE_ID || '' }}
           CI_ARTIFACT_SIGNING_PRIVATE_KEY: ${{ secrets.CI_ARTIFACT_SIGNING_PRIVATE_KEY || '' }}
           TARGET_REPOSITORY: ${{ github.repository }}
           TARGET_COMMIT_SHA: ${{ needs.verify-security-gates.outputs.target_sha }}
           WORKFLOW_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
-          # 仅经内核管道和加密 SSH STDIN 传输纯 JSON（含邮箱配置与 Ed25519 签名的 CI 制品清单），绝不传输 Python 源码或签名私钥
+          # Routine app deploys validate and preserve the VPS mail configuration; no SES or HMAC secrets are transmitted.
           python3 - << 'PYEOF' | ssh -i ~/.ssh/id_ed25519 -p "$ECS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts "$ECS_USER@$ECS_HOST" "sudo -n /usr/bin/python3 /usr/local/sbin/vaccine-env-sync.py"
           import base64
           import hashlib
@@ -590,22 +545,11 @@ jobs:
                       with open(sig_path, "rb") as sfh:
                           return base64.b64encode(sfh.read()).decode("ascii")
 
-          keys = (
-              "MAIL_ENABLED",
-              "MAIL_PROVIDER",
-              "TENCENT_SES_SECRET_ID",
-              "TENCENT_SES_SECRET_KEY",
-              "TENCENT_SES_REGION",
-              "TENCENT_SES_ENDPOINT",
-              "TENCENT_SES_FROM",
-              "TENCENT_SES_FROM_NAME",
-              "TENCENT_SES_TEMPLATE_ID",
-          )
+          # Empty updates are intentional: the signed manifest is bound to the
+          # release artifacts while the existing VPS environment (MAIL_ENABLED,
+          # SES credentials, JWT_SECRET, Redis and MAIL_REDIS_KEY_HMAC_SECRET)
+          # remains the source of truth and is validated server-side.
           updates = {}
-          for k in keys:
-              raw_v = os.environ.get(k, "").strip()
-              if raw_v:
-                  updates[k] = raw_v.lower() if k in ("MAIL_ENABLED", "MAIL_PROVIDER") else raw_v
           now_ts = int(time.time())
           manifest = {
               "repository": os.environ["TARGET_REPOSITORY"].strip(),
