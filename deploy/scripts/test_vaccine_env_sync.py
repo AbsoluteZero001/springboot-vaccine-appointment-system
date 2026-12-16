@@ -601,7 +601,7 @@ class VaccineEnvSyncTest(unittest.TestCase):
             # 2. Bad journal logs cases: missing log, incomplete, enabled=false, provider=smtp, configured=false
             bad_journal_outputs = [
                 ("2026-12-15 INFO Started VaccineAppointmentApplication\n", "Missing mail configuration startup diagnostic log"),
-                ("2026-12-15 WARN 邮件服务配置不完整: enabled=true provider=tencent configured=false\n", "did not pass"),
+                ("2026-12-15 WARN 邮件服务配置不完整: enabled=true provider=tencent configured=false\n", "incomplete mail configuration"),
                 ("2026-12-15 INFO 邮件服务配置自检: enabled=false provider=tencent configured=true\n", "did not pass"),
                 ("2026-12-15 INFO 邮件服务配置自检通过: enabled=true provider=smtp configured=true\n", "provider=tencent"),
                 ("2026-12-15 INFO 邮件服务配置自检通过: enabled=true provider=tencent configured=false\n", "configured=true"),
