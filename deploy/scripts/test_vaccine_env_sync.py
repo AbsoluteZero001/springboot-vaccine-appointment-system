@@ -186,7 +186,9 @@ class VaccineEnvSyncTest(unittest.TestCase):
             self.assertIn("APP_PORT=8081", updated_env)
             self.assertIn("MYSQL_PASSWORD=dummy-db-0000", updated_env)
             self.assertIn("REDIS_HOST=127.0.0.1", updated_env)
-            self.assertIn("JWT_SECRET=dummy-jwt-0000", updated_env)
+            self.assertIn("JWT_SECRET=fixture-jwt-secret-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ", updated_env)
+            self.assertIn("MAIL_REDIS_KEY_HMAC_SECRET=fixture-mail-hmac-secret-0123456789-abcdefghijklmnopqrstuvwxyz", updated_env)
+            self.assertIn("MAIL_ENABLED=true", updated_env)
 
             combined = stdout_buf.getvalue() + stderr_buf.getvalue()
             self.assertNotIn("mock-id-alpha-0001", combined)
@@ -580,6 +582,8 @@ class VaccineEnvSyncTest(unittest.TestCase):
                     "MAIL_ENABLED=true\nMAIL_PROVIDER=tencent\n"
                     "JWT_SECRET=fixture-jwt-secret-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ\n"
                     "MAIL_REDIS_KEY_HMAC_SECRET=fixture-mail-hmac-secret-0123456789-abcdefghijklmnopqrstuvwxyz\n"
+                    "TENCENT_SES_SECRET_ID=mock-id-for-post-check\n"
+                    "TENCENT_SES_SECRET_KEY=mock-key-for-post-check\n"
                 )
 
             active_ok = subprocess.CompletedProcess([], 0, stdout="active\n")
