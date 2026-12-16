@@ -67,6 +67,7 @@ ALLOWED_MANIFEST_KEYS = frozenset(
         "workflowRunId",
         "jarSha256",
         "frontendSha256",
+        "nginxSha256",
         "updatesSha256",
         "issuedAt",
         "expiresAt",
@@ -176,12 +177,13 @@ def canonical_updates_sha256(clean_updates: Dict[str, str]) -> str:
 def canonical_manifest_bytes(manifest: Dict[str, Any]) -> bytes:
     """Deterministic UTF-8 canonical representation signed by CI Ed25519 private key."""
     lines = [
-        "vaccine-ci-manifest-v1",
+        "vaccine-ci-manifest-v2",
         f"repository={manifest['repository']}",
         f"commitSha={manifest['commitSha']}",
         f"workflowRunId={manifest['workflowRunId']}",
         f"jarSha256={manifest['jarSha256']}",
         f"frontendSha256={manifest['frontendSha256']}",
+        f"nginxSha256={manifest['nginxSha256']}",
         f"updatesSha256={manifest['updatesSha256']}",
         f"issuedAt={manifest['issuedAt']}",
         f"expiresAt={manifest['expiresAt']}",
@@ -355,6 +357,7 @@ def verify_and_consume_signed_manifest(
     run_id = raw_manifest["workflowRunId"]
     jar_sha = raw_manifest["jarSha256"]
     frontend_sha = raw_manifest["frontendSha256"]
+    nginx_sha = raw_manifest["nginxSha256"]
     updates_sha = raw_manifest["updatesSha256"]
     issued_at = raw_manifest["issuedAt"]
     expires_at = raw_manifest["expiresAt"]
@@ -371,6 +374,8 @@ def verify_and_consume_signed_manifest(
         return False, None, "Invalid jarSha256 format in signedManifest."
     if not isinstance(frontend_sha, str) or not HEX64_RE.fullmatch(frontend_sha):
         return False, None, "Invalid frontendSha256 format in signedManifest."
+    if not isinstance(nginx_sha, str) or not HEX64_RE.fullmatch(nginx_sha):
+        return False, None, "Invalid nginxSha256 format in signedManifest."
     if not isinstance(updates_sha, str) or not HEX64_RE.fullmatch(updates_sha):
         return False, None, "Invalid updatesSha256 format in signedManifest."
     if expected_updates_sha256 is not None and updates_sha != expected_updates_sha256:
@@ -411,6 +416,7 @@ def verify_and_consume_signed_manifest(
         "artifactDigests": {
             "vaccine-appointment-system.jar": jar_sha,
             "frontend-dist.tar.gz": frontend_sha,
+            "vaccine-rate-limit.conf": nginx_sha,
         },
     }
     return True, sealed, ""
