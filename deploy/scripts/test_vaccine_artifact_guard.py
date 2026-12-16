@@ -317,6 +317,27 @@ class VaccineArtifactGuardTest(unittest.TestCase):
             with self.assertRaises(guard.ArtifactGuardError):
                 guard.stage_verify_and_extract(incoming, staging2, manifest)
 
+    def test_nginx_config_rejects_unapproved_global_or_broadened_limits(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config = os.path.join(tmpdir, "vaccine-rate-limit.conf")
+            unsafe_configs = [
+                # A second route key would silently broaden protection beyond the email-code endpoint.
+                'map $uri $vaccine_email_code_limit_key { default ""; /api/auth/email-code $binary_remote_addr; /api/login $binary_remote_addr; } '
+                'limit_req_zone $vaccine_email_code_limit_key zone=vaccine_email_code_ip:10m rate=10r/m;',
+                # A different key could trust caller-controlled headers instead of the TCP peer IP.
+                'map $http_x_forwarded_for $vaccine_email_code_limit_key { default ""; /api/auth/email-code $binary_remote_addr; } '
+                'limit_req_zone $vaccine_email_code_limit_key zone=vaccine_email_code_ip:10m rate=10r/m;',
+                # A changed zone or rate must be reviewed deliberately, not accepted as the production policy.
+                'map $uri $vaccine_email_code_limit_key { default ""; /api/auth/email-code $binary_remote_addr; } '
+                'limit_req_zone $vaccine_email_code_limit_key zone=other_zone:10m rate=100r/s;',
+            ]
+            for unsafe in unsafe_configs:
+                with self.subTest(config=unsafe):
+                    with open(config, "w", encoding="utf-8") as fh:
+                        fh.write(unsafe)
+                    with self.assertRaises(guard.ArtifactGuardError):
+                        guard.validate_nginx_rate_limit_config(config)
+
     def test_incoming_hardlink_and_symlink_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             src = os.path.join(tmpdir, "real")
