@@ -441,22 +441,34 @@ PYSHIM
             with open(sibling_marker, encoding="utf-8") as fh:
                 self.assertEqual(fh.read(), "parent-dir-must-survive")
 
-            # 3. Backup contains v1 app.jar and v1 frontend-dist
+            # 3. Nginx email-code rate-limit config is deployed from the signed artifact.
+            active_nginx = os.path.join(tmpdir, "nginx-conf.d", "vaccine-rate-limit.conf")
+            with open(active_nginx, encoding="utf-8") as nfh:
+                active_nginx_text = nfh.read()
+            self.assertIn("rate=10r/m;", active_nginx_text)
+
+            # 4. Backup contains v1 app.jar, v1 frontend-dist, and prior Nginx config.
             backups = os.listdir(os.path.join(project_dir, "backups"))
             self.assertEqual(len(backups), 1)
             bk_dir = os.path.join(project_dir, "backups", backups[0])
             self.assertEqual(_sha256(os.path.join(bk_dir, "app.jar")), old_jar_sha)
             with open(os.path.join(bk_dir, "frontend-dist", "index.html"), encoding="utf-8") as fh:
                 self.assertEqual(fh.read(), "v1-index")
+            with open(os.path.join(bk_dir, "vaccine-rate-limit.conf"), encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), "# previous Nginx config retained for rollback test\n")
 
-            # 4. Restarted vaccine-appointment.service once and executed post-deploy-check before cleanup
+            # 5. Restarted vaccine-appointment.service once and executed post-deploy-check before cleanup
             with open(os.path.join(tmpdir, "systemctl.log"), encoding="utf-8") as fh:
                 sys_log = fh.read()
             self.assertEqual(sys_log.count("restart vaccine-appointment.service"), 1)
             with open(os.path.join(tmpdir, "sync.log"), encoding="utf-8") as fh:
                 self.assertIn("post-deploy-check", fh.read())
 
-            # 5. Incoming files cleaned up
+            # 6. Nginx is tested and reloaded once before app restart.
+            with open(os.path.join(tmpdir, "systemctl.log"), encoding="utf-8") as fh:
+                self.assertIn("reload nginx", fh.read())
+
+            # 7. Incoming files cleaned up
             self.assertEqual(os.listdir(os.path.join(project_dir, "incoming")), [])
 
     def test_failed_health_check_rolls_back_backend_app_jar_and_frontend_dist_safely(self):
@@ -483,8 +495,10 @@ PYSHIM
             )
             self.assertNotEqual(res.returncode, 0)
 
-            # Rollback must restore exact v1 backend/app.jar and v1 frontend/dist while keeping parent file
+            # Rollback must restore exact v1 backend/app.jar, v1 frontend/dist and prior Nginx config.
             self.assertEqual(_sha256(os.path.join(project_dir, "backend", "app.jar")), v1_jar_sha)
+            with open(os.path.join(tmpdir, "nginx-conf.d", "vaccine-rate-limit.conf"), encoding="utf-8") as nfh:
+                self.assertEqual(nfh.read(), "# previous Nginx config retained for rollback test\n")
             with open(os.path.join(project_dir, "frontend", "dist", "index.html"), encoding="utf-8") as fh:
                 self.assertEqual(fh.read(), "v1-stable-html")
             with open(sibling_marker, encoding="utf-8") as fh:
