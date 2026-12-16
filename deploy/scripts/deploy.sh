@@ -54,6 +54,7 @@ TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
 RUN_BACKUP_DIR="${BACKUP_DIR}/${TIMESTAMP}"
 STAGING_DIR=""
 BACKUP_CREATED=0
+APP_RELEASE_UPDATED=0
 NGINX_CONFIG_UPDATED=0
 NGINX_CONFIG_WAS_PRESENT=0
 DEPLOY_SUCCEEDED=0
@@ -158,7 +159,7 @@ rollback_release() {
     fi
     NGINX_CONFIG_UPDATED=0
   fi
-  if [ -f "${RUN_BACKUP_DIR}/app.jar" ]; then
+  if [ "$APP_RELEASE_UPDATED" -eq 1 ] && [ -f "${RUN_BACKUP_DIR}/app.jar" ]; then
     local rb_jar="${BACKEND_DIR}/.app.jar.rollback.${TIMESTAMP}"
     cp -f "${RUN_BACKUP_DIR}/app.jar" "$rb_jar"
     chown root:"${RUNTIME_GROUP}" "$rb_jar"
@@ -166,7 +167,7 @@ rollback_release() {
     mv -f "$rb_jar" "$BACKEND_JAR"
   fi
 
-  if [ -d "${RUN_BACKUP_DIR}/frontend-dist" ]; then
+  if [ "$APP_RELEASE_UPDATED" -eq 1 ] && [ -d "${RUN_BACKUP_DIR}/frontend-dist" ]; then
     local rb_dist="${FRONTEND_PARENT_DIR}/.dist.rollback.${TIMESTAMP}"
     local rb_failed="${FRONTEND_PARENT_DIR}/.dist.failed.${TIMESTAMP}"
     rm -rf -- "$rb_dist" "$rb_failed"
@@ -178,11 +179,14 @@ rollback_release() {
     rm -rf -- "$rb_failed"
   fi
 
-  systemctl restart "$SERVICE_NAME" || true
-  if wait_for_health; then
-    err_msg "[ROLLBACK] Previous release restored and healthy."
-  else
-    err_msg "[ROLLBACK] CRITICAL: Service still failed health check after rollback; inspect journalctl -u ${SERVICE_NAME}."
+  if [ "$APP_RELEASE_UPDATED" -eq 1 ]; then
+    systemctl restart "$SERVICE_NAME" || true
+    if wait_for_health; then
+      err_msg "[ROLLBACK] Previous release restored and healthy."
+    else
+      err_msg "[ROLLBACK] CRITICAL: Service still failed health check after rollback; inspect journalctl -u ${SERVICE_NAME}."
+    fi
+    APP_RELEASE_UPDATED=0
   fi
 }
 
@@ -384,6 +388,7 @@ cp -f "$STAGED_JAR" "$JAR_TMP"
 chown root:"${RUNTIME_GROUP}" "$JAR_TMP"
 chmod 0640 "$JAR_TMP"
 mv -f "$JAR_TMP" "$BACKEND_JAR"
+APP_RELEASE_UPDATED=1
 
 FRONTEND_NEXT="${FRONTEND_PARENT_DIR}/.dist.next.${TIMESTAMP}"
 FRONTEND_PREV="${FRONTEND_PARENT_DIR}/.dist.prev.${TIMESTAMP}"
