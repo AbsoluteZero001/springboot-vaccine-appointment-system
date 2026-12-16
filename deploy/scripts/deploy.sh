@@ -301,15 +301,15 @@ chown root:root "$STAGING_DIR"
 chmod 0700 "$STAGING_DIR"
 
 # ------------------------------------------------------------------------------
-# [1/9] 检查 incoming 文件 & [2/9] 复制至 Root 私有暂存并双重校验 (SHA256SUMS + 签名封存清单)
+# [1/10] 检查 incoming 文件 & [2/10] 复制至 Root 私有暂存并双重校验 (SHA256SUMS + 签名封存清单)
 # ------------------------------------------------------------------------------
-log_msg "[1/9] Checking incoming artifacts and snapshotting into root-private staging..."
+log_msg "[1/10] Checking incoming artifacts and snapshotting into root-private staging..."
 if [ ! -d "$INCOMING_DIR" ] || [ -L "$INCOMING_DIR" ]; then
   err_msg "ERROR: Invalid incoming directory: ${INCOMING_DIR}"
   exit 1
 fi
 
-log_msg "[2/9] Verifying SHA256 against SHA256SUMS.txt and signed CI manifest (JAR, frontend TAR, Nginx config)..."
+log_msg "[2/10] Verifying SHA256 against SHA256SUMS.txt and signed CI manifest (JAR, frontend TAR, Nginx config)..."
 guard_args=(--incoming-dir "$INCOMING_DIR" --staging-dir "$STAGING_DIR" --manifest-file "$MANIFEST_FILE")
 if [ -z "${SUDO_USER:-}" ] && [ "${ALLOW_MANUAL_ROOT_DEPLOY:-0}" = "1" ]; then
   log_msg "[WARN] Direct root manual deploy with --skip-manifest enabled."
@@ -319,9 +319,9 @@ fi
 echo ""
 
 # ------------------------------------------------------------------------------
-# [3/9] 创建备份（精确备份 backend/app.jar 与 frontend/dist，不触动 frontend 父目录）
+# [3/10] 创建备份（精确备份 backend/app.jar 与 frontend/dist，不触动 frontend 父目录）
 # ------------------------------------------------------------------------------
-log_msg "[3/9] Creating backup at ${RUN_BACKUP_DIR}..."
+log_msg "[3/10] Creating backup at ${RUN_BACKUP_DIR}..."
 install -d -o root -g root -m 0750 "$RUN_BACKUP_DIR"
 if [ -f "$BACKEND_JAR" ] && [ ! -L "$BACKEND_JAR" ]; then
   cp -p "$BACKEND_JAR" "${RUN_BACKUP_DIR}/app.jar"
@@ -341,9 +341,9 @@ BACKUP_CREATED=1
 echo ""
 
 # ------------------------------------------------------------------------------
-# [4/9] 安装经过签名清单校验的 Nginx 验证码限流配置
+# [4/10] 安装经过签名清单校验的 Nginx 验证码限流配置
 # ------------------------------------------------------------------------------
-log_msg "[4/9] Installing verified Nginx email-code rate-limit config..."
+log_msg "[4/10] Installing verified Nginx email-code rate-limit config..."
 STAGED_NGINX_CONFIG="${STAGING_DIR}/artifacts/vaccine-rate-limit.conf"
 if [ ! -f "$STAGED_NGINX_CONFIG" ]; then
   err_msg "ERROR: Verified staged Nginx rate-limit config is missing."
@@ -434,7 +434,7 @@ echo ""
 # [10/10] 清理 incoming 与旧备份，仅保留最近 5 个备份（含本次回滚备份保护）
 # 注意：必须在全部检查与清理成功后才能设置 DEPLOY_SUCCEEDED=1，绝不提前标记成功
 # ------------------------------------------------------------------------------
-log_msg "[9/9] Cleaning deployment artifacts..."
+log_msg "[10/10] Cleaning deployment artifacts..."
 for artifact in "vaccine-appointment-system.jar" "frontend-dist.tar.gz" "vaccine-rate-limit.conf" "SHA256SUMS.txt"; do
   target="${INCOMING_DIR}/${artifact}"
   if [ -e "$target" ] || [ -L "$target" ]; then
