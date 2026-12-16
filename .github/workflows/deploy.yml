@@ -331,13 +331,18 @@ jobs:
             echo "ERROR: frontend/dist/index.html not found."
             exit 1
           fi
+          if [ ! -f deploy/nginx/vaccine-rate-limit.conf ]; then
+            echo "ERROR: deploy/nginx/vaccine-rate-limit.conf not found."
+            exit 1
+          fi
 
           cp "$JAR_FILE" deploy-out/vaccine-appointment-system.jar
           tar -C frontend/dist -czf deploy-out/frontend-dist.tar.gz .
+          cp deploy/nginx/vaccine-rate-limit.conf deploy-out/vaccine-rate-limit.conf
 
           (
             cd deploy-out
-            sha256sum vaccine-appointment-system.jar frontend-dist.tar.gz > SHA256SUMS.txt
+            sha256sum vaccine-appointment-system.jar frontend-dist.tar.gz vaccine-rate-limit.conf > SHA256SUMS.txt
             sha256sum -c SHA256SUMS.txt
           )
 
@@ -504,12 +509,13 @@ jobs:
 
           def canonical_bytes(m: dict) -> bytes:
               lines = [
-                  "vaccine-ci-manifest-v1",
+                  "vaccine-ci-manifest-v2",
                   f"repository={m['repository']}",
                   f"commitSha={m['commitSha']}",
                   f"workflowRunId={m['workflowRunId']}",
                   f"jarSha256={m['jarSha256']}",
                   f"frontendSha256={m['frontendSha256']}",
+                  f"nginxSha256={m['nginxSha256']}",
                   f"updatesSha256={m['updatesSha256']}",
                   f"issuedAt={m['issuedAt']}",
                   f"expiresAt={m['expiresAt']}",
@@ -557,6 +563,7 @@ jobs:
               "workflowRunId": str(os.environ["WORKFLOW_RUN_ID"]).strip(),
               "jarSha256": file_sha256("deploy-out/vaccine-appointment-system.jar"),
               "frontendSha256": file_sha256("deploy-out/frontend-dist.tar.gz"),
+              "nginxSha256": file_sha256("deploy-out/vaccine-rate-limit.conf"),
               "updatesSha256": canonical_updates_sha256(updates),
               "issuedAt": now_ts,
               "expiresAt": now_ts + 900,
@@ -584,6 +591,7 @@ jobs:
             "$ECS_USER@$ECS_HOST" \
             "rm -f /opt/evezero/projects/vaccine-appointment-system/incoming/vaccine-appointment-system.jar \
                    /opt/evezero/projects/vaccine-appointment-system/incoming/frontend-dist.tar.gz \
+                   /opt/evezero/projects/vaccine-appointment-system/incoming/vaccine-rate-limit.conf \
                    /opt/evezero/projects/vaccine-appointment-system/incoming/SHA256SUMS.txt"
 
       - name: Upload deployment artifacts
@@ -600,6 +608,7 @@ jobs:
             -o UserKnownHostsFile=~/.ssh/known_hosts \
             deploy-out/vaccine-appointment-system.jar \
             deploy-out/frontend-dist.tar.gz \
+            deploy-out/vaccine-rate-limit.conf \
             deploy-out/SHA256SUMS.txt \
             "$ECS_USER@$ECS_HOST:/opt/evezero/projects/vaccine-appointment-system/incoming/"
 
