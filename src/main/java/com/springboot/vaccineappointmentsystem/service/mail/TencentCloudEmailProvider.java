@@ -24,6 +24,7 @@ import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.net.http.HttpTimeoutException;
+import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -80,8 +81,11 @@ public class TencentCloudEmailProvider implements EmailProvider {
     @Value("${app.mail.tencent.subject:疫苗预约系统注册验证码}")
     private String defaultSubject = DEFAULT_SUBJECT;
 
-    @Value("${app.mail.tencent.timeout-seconds:10}")
-    private int timeoutSeconds = 10;
+    @Value("${app.mail.tencent.timeout-seconds:5}")
+    private int timeoutSeconds = 5;
+
+    @Value("${app.mail.tencent.call-timeout-seconds:12}")
+    private int callTimeoutSeconds = 12;
 
     @Autowired
     public TencentCloudEmailProvider(ObjectMapper objectMapper) {
@@ -219,32 +223,57 @@ public class TencentCloudEmailProvider implements EmailProvider {
         String reg = region.trim();
         String ep = normalizeEndpoint(endpoint);
         int timeout = Math.max(1, timeoutSeconds);
+        int callTimeout = resolveEffectiveCallTimeout(timeout);
 
         CachedSesClient current = this.cachedClient;
-        if (current != null && current.matches(id, key, reg, ep, timeout)) {
+        if (current != null && current.matches(id, key, reg, ep, timeout, callTimeout)) {
             return current.client();
         }
 
         synchronized (this) {
             current = this.cachedClient;
-            if (current != null && current.matches(id, key, reg, ep, timeout)) {
+            if (current != null && current.matches(id, key, reg, ep, timeout, callTimeout)) {
                 return current.client();
             }
-            SesClient client = sesClientFactory.create(id, key, reg, ep, timeout);
-            this.cachedClient = new CachedSesClient(id, key, reg, ep, timeout, client);
+            SesClient client = sesClientFactory instanceof ExtendedSesClientFactory ext
+                    ? ext.create(id, key, reg, ep, timeout, callTimeout)
+                    : sesClientFactory.create(id, key, reg, ep, timeout);
+            this.cachedClient = new CachedSesClient(id, key, reg, ep, timeout, callTimeout, client);
             return client;
         }
     }
 
+    int resolveEffectiveCallTimeout(int ioTimeoutSeconds) {
+        return Math.max(ioTimeoutSeconds, Math.max(1, callTimeoutSeconds));
+    }
+
     static SesClient defaultSesClient(String secretId, String secretKey,
                                       String region, String endpoint, int timeoutSeconds) {
+        return defaultSesClient(secretId, secretKey, region, endpoint, timeoutSeconds, Math.max(12, timeoutSeconds + 2));
+    }
+
+    static SesClient defaultSesClient(String secretId, String secretKey,
+                                      String region, String endpoint,
+                                      int timeoutSeconds, int callTimeoutSeconds) {
         Credential cred = new Credential(secretId, secretKey);
+        int effectiveTimeout = Math.max(1, timeoutSeconds);
+        int effectiveCallTimeout = Math.max(effectiveTimeout, callTimeoutSeconds);
+
+        // 显式禁用 OkHttp 默认连接失败重试并设置总调用超时，确保单次发信总耗时严格受控在分布式锁 TTL 内
+        okhttp3.OkHttpClient okHttpClient = new okhttp3.OkHttpClient.Builder()
+                .connectTimeout(Duration.ofSeconds(effectiveTimeout))
+                .readTimeout(Duration.ofSeconds(effectiveTimeout))
+                .writeTimeout(Duration.ofSeconds(effectiveTimeout))
+                .callTimeout(Duration.ofSeconds(effectiveCallTimeout))
+                .retryOnConnectionFailure(false)
+                .build();
+
         HttpProfile httpProfile = new HttpProfile();
         httpProfile.setEndpoint(endpoint);
-        int effectiveTimeout = Math.max(1, timeoutSeconds);
         httpProfile.setConnTimeout(effectiveTimeout);
         httpProfile.setReadTimeout(effectiveTimeout);
         httpProfile.setWriteTimeout(effectiveTimeout);
+        httpProfile.setHttpClient(okHttpClient);
 
         ClientProfile clientProfile = new ClientProfile();
         clientProfile.setSignMethod(ClientProfile.SIGN_TC3_256);
@@ -414,6 +443,7 @@ public class TencentCloudEmailProvider implements EmailProvider {
         summary.put("templateIdConfigured", templateId > 0);
         summary.put("templateId", templateId > 0 ? templateId : null);
         summary.put("timeoutSeconds", Math.max(1, timeoutSeconds));
+        summary.put("callTimeoutSeconds", resolveEffectiveCallTimeout(Math.max(1, timeoutSeconds)));
         summary.put("missingFields", missing);
         return Collections.unmodifiableMap(summary);
     }
@@ -470,20 +500,32 @@ public class TencentCloudEmailProvider implements EmailProvider {
         SesClient create(String secretId, String secretKey, String region, String endpoint, int timeoutSeconds);
     }
 
+    interface ExtendedSesClientFactory extends SesClientFactory {
+        SesClient create(String secretId, String secretKey, String region, String endpoint,
+                         int timeoutSeconds, int callTimeoutSeconds);
+
+        @Override
+        default SesClient create(String secretId, String secretKey, String region, String endpoint, int timeoutSeconds) {
+            return create(secretId, secretKey, region, endpoint, timeoutSeconds, Math.max(12, timeoutSeconds + 2));
+        }
+    }
+
     private record CachedSesClient(
             String secretId,
             String secretKey,
             String region,
             String endpoint,
             int timeoutSeconds,
+            int callTimeoutSeconds,
             SesClient client
     ) {
-        boolean matches(String id, String key, String reg, String ep, int timeout) {
+        boolean matches(String id, String key, String reg, String ep, int timeout, int callTimeout) {
             return Objects.equals(secretId, id)
                     && Objects.equals(secretKey, key)
                     && Objects.equals(region, reg)
                     && Objects.equals(endpoint, ep)
-                    && timeoutSeconds == timeout;
+                    && timeoutSeconds == timeout
+                    && callTimeoutSeconds == callTimeout;
         }
     }
 }

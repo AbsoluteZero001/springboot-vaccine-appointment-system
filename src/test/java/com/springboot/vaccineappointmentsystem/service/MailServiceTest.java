@@ -144,6 +144,7 @@ class MailServiceTest {
         ReflectionTestUtils.setField(mailService, "enabled", true);
         ReflectionTestUtils.setField(mailService, "providerType", "tencent");
         ReflectionTestUtils.setField(mailService, "rateLimitService", new RateLimitService());
+        ReflectionTestUtils.setField(mailService, "failClosedOnRedisError", false);
         ReflectionTestUtils.setField(mailService, "circuitBreakerFailureThreshold", 3);
         ReflectionTestUtils.setField(mailService, "circuitBreakerCooldownSeconds", 120L);
 

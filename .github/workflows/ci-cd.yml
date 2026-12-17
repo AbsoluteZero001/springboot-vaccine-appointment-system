@@ -297,6 +297,34 @@ jobs:
           bash -n deploy/scripts/check-prod-mail-env.sh
           python -B -c "import yaml; yaml.safe_load(open('.github/workflows/ci-cd.yml', encoding='utf-8')); yaml.safe_load(open('.github/workflows/deploy.yml', encoding='utf-8')); print('YAML_OK')"
 
+      - name: Validate production Nginx rate-limit config
+        run: |
+          set -euo pipefail
+          tmp_dir="$(mktemp -d)"
+          cat > "$tmp_dir/nginx.conf" <<'NGINX'
+          worker_processes 1;
+          error_log stderr notice;
+          events {
+            worker_connections 64;
+          }
+          http {
+            include /etc/nginx/conf.d/vaccine-rate-limit.conf;
+            server {
+              listen 127.0.0.1:18081;
+              server_name vaccine.evezero.cn;
+              location /api/ {
+                limit_req zone=vaccine_email_code_ip burst=5 nodelay;
+                limit_req_status 429;
+                return 204;
+              }
+            }
+          }
+          NGINX
+          docker run --rm \
+            -v "$PWD/deploy/nginx/vaccine-rate-limit.conf:/etc/nginx/conf.d/vaccine-rate-limit.conf:ro" \
+            -v "$tmp_dir/nginx.conf:/etc/nginx/nginx.conf:ro" \
+            nginx:1.24.0 nginx -t
+
       - name: Run deployment security Python unit tests
         run: |
           python -B -m py_compile deploy/scripts/vaccine-artifact-guard.py deploy/scripts/vaccine-env-sync.py

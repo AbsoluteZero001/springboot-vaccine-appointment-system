@@ -2,7 +2,11 @@ package com.springboot.vaccineappointmentsystem.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.springboot.vaccineappointmentsystem.service.security.ClientIpResolver;
+import com.springboot.vaccineappointmentsystem.service.security.RateLimitResponseHelper;
 import com.springboot.vaccineappointmentsystem.service.security.RateLimitService;
+import com.springboot.vaccineappointmentsystem.service.security.RateLimitService.BatchRateLimitDecision;
+import com.springboot.vaccineappointmentsystem.service.security.RateLimitService.QuotaMode;
+import com.springboot.vaccineappointmentsystem.service.security.RateLimitService.QuotaSpec;
 import com.springboot.vaccineappointmentsystem.service.security.SecurityAuditService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ReadListener;
@@ -89,11 +93,13 @@ public class SecurityRateLimitFilter extends OncePerRequestFilter {
 
         String clientIp = clientIpResolver.resolve(request);
 
-        // 3. 全局 API 单 IP 每分钟突发限流
+        // 3. 全局 API 单 IP 每分钟突发限流（ZSET 滑动窗口）
         if (securityProperties.getRateLimit().isEnabled()) {
             int maxPerMin = securityProperties.getRateLimit().getGlobalApiIpPerMinute();
-            RateLimitService.RateLimitDecision decision =
-                    rateLimitService.tryAcquire("rl:api:ip:m:" + clientIp, maxPerMin, ONE_MINUTE);
+            BatchRateLimitDecision decision = rateLimitService.tryAcquireAll(
+                    java.util.List.of(new QuotaSpec(
+                            "rl:api:sw:ip:m:" + clientIp, maxPerMin, ONE_MINUTE, "api_ip_min", QuotaMode.SLIDING_ZSET)),
+                    false);
             if (!decision.allowed()) {
                 if (securityAuditService != null) {
                     securityAuditService.recordEvent(
@@ -102,7 +108,7 @@ public class SecurityRateLimitFilter extends OncePerRequestFilter {
                             path,
                             null,
                             false,
-                            "Global API per-minute rate limit exceeded"
+                            "GLOBAL_API_IP_LIMIT"
                     );
                 }
                 writeError(response, HttpStatus.TOO_MANY_REQUESTS,
@@ -152,6 +158,12 @@ public class SecurityRateLimitFilter extends OncePerRequestFilter {
         response.setStatus(status.value());
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        if (status == HttpStatus.TOO_MANY_REQUESTS) {
+            long effectiveRetry = Math.max(1L, retryAfter);
+            response.setHeader("Retry-After", String.valueOf(effectiveRetry));
+            objectMapper.writeValue(response.getWriter(), RateLimitResponseHelper.buildRateLimitedBody(message, effectiveRetry));
+            return;
+        }
         if (retryAfter > 0) {
             response.setHeader("Retry-After", String.valueOf(retryAfter));
         }

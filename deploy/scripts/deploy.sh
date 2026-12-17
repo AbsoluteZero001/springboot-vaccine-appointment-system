@@ -32,6 +32,9 @@ BACKEND_DIR="${PROJECT_DIR}/backend"
 BACKEND_JAR="${BACKEND_DIR}/app.jar"
 FRONTEND_PARENT_DIR="${PROJECT_DIR}/frontend"
 FRONTEND_DIST_DIR="${FRONTEND_PARENT_DIR}/dist"
+NGINX_CONF_DIR="/etc/nginx/conf.d"
+NGINX_RATE_LIMIT_CONFIG="${NGINX_CONF_DIR}/vaccine-rate-limit.conf"
+NGINX_SITE_CONFIG="/etc/nginx/sites-enabled/vaccine.evezero.cn"
 BACKUP_DIR="${PROJECT_DIR}/backups"
 STAGING_BASE="${PROJECT_DIR}/.root-staging"
 
@@ -51,6 +54,9 @@ TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
 RUN_BACKUP_DIR="${BACKUP_DIR}/${TIMESTAMP}"
 STAGING_DIR=""
 BACKUP_CREATED=0
+APP_RELEASE_UPDATED=0
+NGINX_CONFIG_UPDATED=0
+NGINX_CONFIG_WAS_PRESENT=0
 DEPLOY_SUCCEEDED=0
 
 log_msg() { echo "$1"; }
@@ -137,7 +143,23 @@ rollback_release() {
   fi
 
   err_msg "[ROLLBACK] Deployment failed; restoring previous release from ${RUN_BACKUP_DIR}..."
-  if [ -f "${RUN_BACKUP_DIR}/app.jar" ]; then
+  if [ "$NGINX_CONFIG_UPDATED" -eq 1 ]; then
+    err_msg "[ROLLBACK] Restoring previous Nginx email-code rate-limit config..."
+    if [ "$NGINX_CONFIG_WAS_PRESENT" -eq 1 ] && [ -f "${RUN_BACKUP_DIR}/vaccine-rate-limit.conf" ]; then
+      local nginx_rb="${NGINX_CONF_DIR}/.vaccine-rate-limit.conf.rollback.${TIMESTAMP}"
+      install -o root -g root -m 0644 "${RUN_BACKUP_DIR}/vaccine-rate-limit.conf" "$nginx_rb"
+      mv -f "$nginx_rb" "$NGINX_RATE_LIMIT_CONFIG"
+    else
+      rm -f -- "$NGINX_RATE_LIMIT_CONFIG"
+    fi
+    if nginx -t && systemctl reload nginx; then
+      err_msg "[ROLLBACK] Previous Nginx config restored and reloaded."
+    else
+      err_msg "[ROLLBACK] CRITICAL: Nginx config restore/reload failed; inspect nginx -t and service logs."
+    fi
+    NGINX_CONFIG_UPDATED=0
+  fi
+  if [ "$APP_RELEASE_UPDATED" -eq 1 ] && [ -f "${RUN_BACKUP_DIR}/app.jar" ]; then
     local rb_jar="${BACKEND_DIR}/.app.jar.rollback.${TIMESTAMP}"
     cp -f "${RUN_BACKUP_DIR}/app.jar" "$rb_jar"
     chown root:"${RUNTIME_GROUP}" "$rb_jar"
@@ -145,7 +167,7 @@ rollback_release() {
     mv -f "$rb_jar" "$BACKEND_JAR"
   fi
 
-  if [ -d "${RUN_BACKUP_DIR}/frontend-dist" ]; then
+  if [ "$APP_RELEASE_UPDATED" -eq 1 ] && [ -d "${RUN_BACKUP_DIR}/frontend-dist" ]; then
     local rb_dist="${FRONTEND_PARENT_DIR}/.dist.rollback.${TIMESTAMP}"
     local rb_failed="${FRONTEND_PARENT_DIR}/.dist.failed.${TIMESTAMP}"
     rm -rf -- "$rb_dist" "$rb_failed"
@@ -157,11 +179,14 @@ rollback_release() {
     rm -rf -- "$rb_failed"
   fi
 
-  systemctl restart "$SERVICE_NAME" || true
-  if wait_for_health; then
-    err_msg "[ROLLBACK] Previous release restored and healthy."
-  else
-    err_msg "[ROLLBACK] CRITICAL: Service still failed health check after rollback; inspect journalctl -u ${SERVICE_NAME}."
+  if [ "$APP_RELEASE_UPDATED" -eq 1 ]; then
+    systemctl restart "$SERVICE_NAME" || true
+    if wait_for_health; then
+      err_msg "[ROLLBACK] Previous release restored and healthy."
+    else
+      err_msg "[ROLLBACK] CRITICAL: Service still failed health check after rollback; inspect journalctl -u ${SERVICE_NAME}."
+    fi
+    APP_RELEASE_UPDATED=0
   fi
 }
 
@@ -224,6 +249,16 @@ if [ -L "$PROJECT_DIR" ] || [ -L "$BACKEND_DIR" ] || [ -L "$BACKEND_JAR" ] \
   exit 1
 fi
 assert_root_owned_safe_dir "$PROJECT_DIR"
+assert_root_owned_safe_dir "$NGINX_CONF_DIR"
+if [ ! -f "$NGINX_SITE_CONFIG" ]; then
+  err_msg "ERROR: Expected vaccine Nginx site config is missing: ${NGINX_SITE_CONFIG}"
+  exit 1
+fi
+if ! grep -Fq 'limit_req zone=vaccine_email_code_ip burst=5 nodelay;' "$NGINX_SITE_CONFIG" \
+   || ! grep -Fq 'limit_req_status 429;' "$NGINX_SITE_CONFIG"; then
+  err_msg "ERROR: Vaccine site config must retain the /api/ email-code IP limit_req rule and HTTP 429 status."
+  exit 1
+fi
 if [ -d "$BACKEND_DIR" ]; then
   assert_root_owned_safe_dir "$BACKEND_DIR"
 fi
@@ -266,15 +301,15 @@ chown root:root "$STAGING_DIR"
 chmod 0700 "$STAGING_DIR"
 
 # ------------------------------------------------------------------------------
-# [1/9] 检查 incoming 文件 & [2/9] 复制至 Root 私有暂存并双重校验 (SHA256SUMS + 签名封存清单)
+# [1/10] 检查 incoming 文件 & [2/10] 复制至 Root 私有暂存并双重校验 (SHA256SUMS + 签名封存清单)
 # ------------------------------------------------------------------------------
-log_msg "[1/9] Checking incoming artifacts and snapshotting into root-private staging..."
+log_msg "[1/10] Checking incoming artifacts and snapshotting into root-private staging..."
 if [ ! -d "$INCOMING_DIR" ] || [ -L "$INCOMING_DIR" ]; then
   err_msg "ERROR: Invalid incoming directory: ${INCOMING_DIR}"
   exit 1
 fi
 
-log_msg "[2/9] Verifying SHA256 against SHA256SUMS.txt, signed CI manifest, JAR, and TAR archive..."
+log_msg "[2/10] Verifying SHA256 against SHA256SUMS.txt and signed CI manifest (JAR, frontend TAR, Nginx config)..."
 guard_args=(--incoming-dir "$INCOMING_DIR" --staging-dir "$STAGING_DIR" --manifest-file "$MANIFEST_FILE")
 if [ -z "${SUDO_USER:-}" ] && [ "${ALLOW_MANUAL_ROOT_DEPLOY:-0}" = "1" ]; then
   log_msg "[WARN] Direct root manual deploy with --skip-manifest enabled."
@@ -284,12 +319,20 @@ fi
 echo ""
 
 # ------------------------------------------------------------------------------
-# [3/9] 创建备份（精确备份 backend/app.jar 与 frontend/dist，不触动 frontend 父目录）
+# [3/10] 创建备份（精确备份 backend/app.jar 与 frontend/dist，不触动 frontend 父目录）
 # ------------------------------------------------------------------------------
-log_msg "[3/9] Creating backup at ${RUN_BACKUP_DIR}..."
+log_msg "[3/10] Creating backup at ${RUN_BACKUP_DIR}..."
 install -d -o root -g root -m 0750 "$RUN_BACKUP_DIR"
 if [ -f "$BACKEND_JAR" ] && [ ! -L "$BACKEND_JAR" ]; then
   cp -p "$BACKEND_JAR" "${RUN_BACKUP_DIR}/app.jar"
+fi
+if [ -e "$NGINX_RATE_LIMIT_CONFIG" ] || [ -L "$NGINX_RATE_LIMIT_CONFIG" ]; then
+  if [ -L "$NGINX_RATE_LIMIT_CONFIG" ] || [ ! -f "$NGINX_RATE_LIMIT_CONFIG" ]; then
+    err_msg "ERROR: Existing Nginx rate-limit config must be a regular non-symlink file."
+    exit 1
+  fi
+  cp -p "$NGINX_RATE_LIMIT_CONFIG" "${RUN_BACKUP_DIR}/vaccine-rate-limit.conf"
+  NGINX_CONFIG_WAS_PRESENT=1
 fi
 if [ -d "$FRONTEND_DIST_DIR" ] && [ ! -L "$FRONTEND_DIST_DIR" ]; then
   cp -a "$FRONTEND_DIST_DIR" "${RUN_BACKUP_DIR}/frontend-dist"
@@ -298,9 +341,33 @@ BACKUP_CREATED=1
 echo ""
 
 # ------------------------------------------------------------------------------
-# [4/9] 准备已校验的前端静态资源（在 root 暂存中规范权属并放置到 frontend/ 同一文件系统）
+# [4/10] 安装经过签名清单校验的 Nginx 验证码限流配置
 # ------------------------------------------------------------------------------
-log_msg "[4/9] Preparing verified frontend distribution..."
+log_msg "[4/10] Installing verified Nginx email-code rate-limit config..."
+STAGED_NGINX_CONFIG="${STAGING_DIR}/artifacts/vaccine-rate-limit.conf"
+if [ ! -f "$STAGED_NGINX_CONFIG" ]; then
+  err_msg "ERROR: Verified staged Nginx rate-limit config is missing."
+  exit 1
+fi
+NGINX_TMP="${NGINX_CONF_DIR}/.vaccine-rate-limit.conf.new.${TIMESTAMP}"
+install -o root -g root -m 0644 "$STAGED_NGINX_CONFIG" "$NGINX_TMP"
+mv -f "$NGINX_TMP" "$NGINX_RATE_LIMIT_CONFIG"
+NGINX_CONFIG_UPDATED=1
+if ! nginx -t; then
+  err_msg "ERROR: Nginx configuration validation failed; restoring previous config."
+  exit 1
+fi
+if ! systemctl reload nginx; then
+  err_msg "ERROR: Nginx reload failed; restoring previous config."
+  exit 1
+fi
+log_msg "[OK] Nginx email-code IP rate-limit config validated and reloaded."
+echo ""
+
+# ------------------------------------------------------------------------------
+# [5/10] 准备已校验的前端静态资源（在 root 暂存中规范权属并放置到 frontend/ 同一文件系统）
+# ------------------------------------------------------------------------------
+log_msg "[5/10] Preparing verified frontend distribution..."
 STAGED_JAR="${STAGING_DIR}/artifacts/vaccine-appointment-system.jar"
 STAGED_FRONTEND="${STAGING_DIR}/frontend"
 if [ ! -f "$STAGED_JAR" ] || [ ! -f "${STAGED_FRONTEND}/index.html" ]; then
@@ -313,14 +380,15 @@ find "$STAGED_FRONTEND" -type f -exec chmod 0644 {} +
 echo ""
 
 # ------------------------------------------------------------------------------
-# [5/9] 同文件系统原子安装 backend/app.jar 与 frontend/dist（保留 frontend 父目录）
+# [6/10] 同文件系统原子安装 backend/app.jar 与 frontend/dist（保留 frontend 父目录）
 # ------------------------------------------------------------------------------
-log_msg "[5/9] Installing new release..."
+log_msg "[6/10] Installing new release..."
 JAR_TMP="${BACKEND_DIR}/.app.jar.new.${TIMESTAMP}"
 cp -f "$STAGED_JAR" "$JAR_TMP"
 chown root:"${RUNTIME_GROUP}" "$JAR_TMP"
 chmod 0640 "$JAR_TMP"
 mv -f "$JAR_TMP" "$BACKEND_JAR"
+APP_RELEASE_UPDATED=1
 
 FRONTEND_NEXT="${FRONTEND_PARENT_DIR}/.dist.next.${TIMESTAMP}"
 FRONTEND_PREV="${FRONTEND_PARENT_DIR}/.dist.prev.${TIMESTAMP}"
@@ -334,16 +402,16 @@ rm -rf -- "$FRONTEND_PREV"
 echo ""
 
 # ------------------------------------------------------------------------------
-# [6/9] 单次重启后端服务 (vaccine-appointment.service, User=vaccine, Group=vaccine)
+# [7/10] 单次重启后端服务 (vaccine-appointment.service, User=vaccine, Group=vaccine)
 # ------------------------------------------------------------------------------
-log_msg "[6/9] Restarting backend (${SERVICE_NAME})..."
+log_msg "[7/10] Restarting backend (${SERVICE_NAME})..."
 systemctl restart "$SERVICE_NAME"
 echo ""
 
 # ------------------------------------------------------------------------------
-# [7/9] 等待健康检查（失败由 EXIT trap 自动回滚 backend/app.jar 与 frontend/dist）
+# [8/10] 等待健康检查（失败由 EXIT trap 自动回滚 backend/app.jar、frontend/dist 与 Nginx 配置）
 # ------------------------------------------------------------------------------
-log_msg "[7/9] Waiting for health check (${HEALTH_URL})..."
+log_msg "[8/10] Waiting for health check (${HEALTH_URL})..."
 if ! wait_for_health; then
   err_msg "ERROR: Backend health check failed after restart."
   exit 1
@@ -352,9 +420,9 @@ log_msg "[OK] Backend health check passed."
 echo ""
 
 # ------------------------------------------------------------------------------
-# [8/9] 执行部署后邮件配置启动诊断（必须在标记部署成功之前通过，否则触发自动回滚并重启旧版本）
+# [9/10] 执行部署后邮件配置启动诊断（必须在标记部署成功之前通过，否则触发自动回滚并重启旧版本）
 # ------------------------------------------------------------------------------
-log_msg "[8/9] Running post-deploy mail configuration diagnostics..."
+log_msg "[9/10] Running post-deploy mail configuration diagnostics..."
 if ! printf '%s\n' '{"action":"post-deploy-check"}' | /usr/bin/python3 "$SYNC_SCRIPT"; then
   err_msg "ERROR: Post-deploy mail configuration diagnostics failed."
   exit 1
@@ -363,11 +431,11 @@ log_msg "[OK] Post-deploy mail configuration diagnostics passed."
 echo ""
 
 # ------------------------------------------------------------------------------
-# [9/9] 清理 incoming 与旧备份，仅保留最近 5 个备份（含本次回滚备份保护）
+# [10/10] 清理 incoming 与旧备份，仅保留最近 5 个备份（含本次回滚备份保护）
 # 注意：必须在全部检查与清理成功后才能设置 DEPLOY_SUCCEEDED=1，绝不提前标记成功
 # ------------------------------------------------------------------------------
-log_msg "[9/9] Cleaning deployment artifacts..."
-for artifact in "vaccine-appointment-system.jar" "frontend-dist.tar.gz" "SHA256SUMS.txt"; do
+log_msg "[10/10] Cleaning deployment artifacts..."
+for artifact in "vaccine-appointment-system.jar" "frontend-dist.tar.gz" "vaccine-rate-limit.conf" "SHA256SUMS.txt"; do
   target="${INCOMING_DIR}/${artifact}"
   if [ -e "$target" ] || [ -L "$target" ]; then
     rm -f -- "$target"

@@ -97,6 +97,10 @@ class DeployScriptRealPathsAndRollbackTest(unittest.TestCase):
         mode_overrides: dict | None = None,
     ) -> tuple[str, str, str, str, str]:
         project_dir = os.path.join(root_dir, "project")
+        nginx_conf_dir = os.path.join(root_dir, "nginx-conf.d")
+        nginx_sites_dir = os.path.join(root_dir, "nginx-sites-enabled")
+        nginx_rate_config = os.path.join(nginx_conf_dir, "vaccine-rate-limit.conf")
+        nginx_site_config = os.path.join(nginx_sites_dir, "vaccine.evezero.cn")
         lock_dir = os.path.join(root_dir, "var-lib-vaccine-deploy")
         lock_file = os.path.join(lock_dir, "deploy.lock")
         shim_bin = os.path.join(root_dir, "shim-bin")
@@ -108,6 +112,21 @@ class DeployScriptRealPathsAndRollbackTest(unittest.TestCase):
         mode_db = os.path.join(root_dir, "shim-modes.json")
         uid_db = os.path.join(root_dir, "shim-uids.json")
         os.makedirs(os.path.join(project_dir, "incoming"), exist_ok=True)
+        os.makedirs(nginx_conf_dir, exist_ok=True)
+        os.makedirs(nginx_sites_dir, exist_ok=True)
+        with open(nginx_rate_config, "w", encoding="utf-8") as nfh:
+            nfh.write("# previous Nginx config retained for rollback test\n")
+        with open(nginx_site_config, "w", encoding="utf-8") as nfh:
+            nfh.write(
+                "server {\n"
+                "  location /api/ {\n"
+                "    limit_req zone=vaccine_email_code_ip burst=5 nodelay;\n"
+                "    limit_req_status 429;\n"
+                "  }\n"
+                "}\n"
+            )
+        os.chmod(nginx_rate_config, 0o644)
+        os.chmod(nginx_site_config, 0o644)
         os.makedirs(lock_dir, mode=0o700, exist_ok=True)
         os.makedirs(shim_bin, exist_ok=True)
         with open(env_file, "w", encoding="utf-8") as efh:
@@ -157,6 +176,8 @@ class DeployScriptRealPathsAndRollbackTest(unittest.TestCase):
             f"{proj_u}/frontend/dist": "755",
             f"{proj_u}/backups": "755",
             f"{proj_u}/.root-staging": "700",
+            _to_bash_path(nginx_conf_dir): "755",
+            _to_bash_path(nginx_rate_config): "644",
             guard_u: "700",
             sync_stub_u: "700",
             lock_dir_u: "700",
@@ -249,7 +270,45 @@ PYSHIM
         )
         _write_exec_file(
             os.path.join(shim_bin, "install"),
-            '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in /*|[A-Za-z]:/*) mkdir -p "$a" ;; esac; done\n',
+            f'''#!/usr/bin/env bash
+"{python_u}" - "$@" << 'PYSHIM'
+import os, shutil, sys
+args = sys.argv[1:]
+is_dir = "-d" in args
+mode = "755"
+paths = []
+i = 0
+while i < len(args):
+    item = args[i]
+    if item in ("-o", "-g", "-m"):
+        if i + 1 >= len(args):
+            sys.exit(2)
+        if item == "-m":
+            mode = args[i + 1]
+        i += 2
+        continue
+    if item in ("-d", "-p", "-v"):
+        i += 1
+        continue
+    paths.append(item)
+    i += 1
+if is_dir:
+    for target in paths:
+        os.makedirs(target, exist_ok=True)
+        os.chmod(target, int(mode, 8))
+else:
+    if len(paths) < 2:
+        sys.exit(2)
+    source, target = paths[-2], paths[-1]
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    shutil.copyfile(source, target)
+    os.chmod(target, int(mode, 8))
+PYSHIM
+''',
+        )
+        _write_exec_file(
+            os.path.join(shim_bin, "nginx"),
+            '#!/usr/bin/env bash\n[ "$1" = "-t" ] && exit 0\necho "unexpected nginx args: $*" >&2\nexit 1\n',
         )
         _write_exec_file(
             os.path.join(shim_bin, "systemctl"),
@@ -312,6 +371,8 @@ PYSHIM
             .replace('LOCK_DIR="/var/lib/vaccine-deploy"', f'LOCK_DIR="{lock_dir_u}"')
             .replace('MANIFEST_FILE="/var/lib/vaccine-deploy/expected-artifacts.json"', f'MANIFEST_FILE="{manifest_u}"')
             .replace('ENV_FILE="/etc/vaccine-appointment-system.env"', f'ENV_FILE="{env_u}"')
+            .replace('NGINX_CONF_DIR="/etc/nginx/conf.d"', f'NGINX_CONF_DIR="{_to_bash_path(nginx_conf_dir)}"')
+            .replace('NGINX_SITE_CONFIG="/etc/nginx/sites-enabled/vaccine.evezero.cn"', f'NGINX_SITE_CONFIG="{_to_bash_path(nginx_site_config)}"')
             .replace('/usr/bin/python3 "$GUARD_SCRIPT"', f'"{python_u}" "$GUARD_SCRIPT"')
             .replace('/usr/bin/python3 "$SYNC_SCRIPT"', f'"{python_u}" "$SYNC_SCRIPT"')
             .replace("local max_attempts=60", "local max_attempts=2")
@@ -324,11 +385,27 @@ PYSHIM
         inc = os.path.join(project_dir, "incoming")
         jar_p = os.path.join(inc, "vaccine-appointment-system.jar")
         tar_p = os.path.join(inc, "frontend-dist.tar.gz")
+        nginx_p = os.path.join(inc, "vaccine-rate-limit.conf")
         sums_p = os.path.join(inc, "SHA256SUMS.txt")
         jar_sha = _make_boot_jar(jar_p, jar_ver)
         tar_sha = _make_vue_tar(tar_p, html_text)
+        with open(nginx_p, "w", encoding="utf-8", newline="\n") as nfh:
+            nfh.write(
+                "map $uri $vaccine_email_code_limit_key {\n"
+                '    default "";\n'
+                "    /api/auth/email-code $binary_remote_addr;\n"
+                "}\n\n"
+                "limit_req_zone $vaccine_email_code_limit_key\n"
+                "    zone=vaccine_email_code_ip:10m\n"
+                "    rate=10r/m;\n"
+            )
+        nginx_sha = _sha256(nginx_p)
         with open(sums_p, "w", encoding="utf-8", newline="\n") as sfh:
-            sfh.write(f"{jar_sha}  vaccine-appointment-system.jar\n{tar_sha}  frontend-dist.tar.gz\n")
+            sfh.write(
+                f"{jar_sha}  vaccine-appointment-system.jar\n"
+                f"{tar_sha}  frontend-dist.tar.gz\n"
+                f"{nginx_sha}  vaccine-rate-limit.conf\n"
+            )
         now_ts = int(time.time())
         with open(manifest_file, "w", encoding="utf-8", newline="\n") as mfh:
             json.dump(
@@ -338,6 +415,7 @@ PYSHIM
                     "artifactDigests": {
                         "vaccine-appointment-system.jar": jar_sha,
                         "frontend-dist.tar.gz": tar_sha,
+                        "vaccine-rate-limit.conf": nginx_sha,
                     },
                 },
                 mfh,
@@ -397,22 +475,34 @@ PYSHIM
             with open(sibling_marker, encoding="utf-8") as fh:
                 self.assertEqual(fh.read(), "parent-dir-must-survive")
 
-            # 3. Backup contains v1 app.jar and v1 frontend-dist
+            # 3. Nginx email-code rate-limit config is deployed from the signed artifact.
+            active_nginx = os.path.join(tmpdir, "nginx-conf.d", "vaccine-rate-limit.conf")
+            with open(active_nginx, encoding="utf-8") as nfh:
+                active_nginx_text = nfh.read()
+            self.assertIn("rate=10r/m;", active_nginx_text)
+
+            # 4. Backup contains v1 app.jar, v1 frontend-dist, and prior Nginx config.
             backups = os.listdir(os.path.join(project_dir, "backups"))
             self.assertEqual(len(backups), 1)
             bk_dir = os.path.join(project_dir, "backups", backups[0])
             self.assertEqual(_sha256(os.path.join(bk_dir, "app.jar")), old_jar_sha)
             with open(os.path.join(bk_dir, "frontend-dist", "index.html"), encoding="utf-8") as fh:
                 self.assertEqual(fh.read(), "v1-index")
+            with open(os.path.join(bk_dir, "vaccine-rate-limit.conf"), encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), "# previous Nginx config retained for rollback test\n")
 
-            # 4. Restarted vaccine-appointment.service once and executed post-deploy-check before cleanup
+            # 5. Restarted vaccine-appointment.service once and executed post-deploy-check before cleanup
             with open(os.path.join(tmpdir, "systemctl.log"), encoding="utf-8") as fh:
                 sys_log = fh.read()
             self.assertEqual(sys_log.count("restart vaccine-appointment.service"), 1)
             with open(os.path.join(tmpdir, "sync.log"), encoding="utf-8") as fh:
                 self.assertIn("post-deploy-check", fh.read())
 
-            # 5. Incoming files cleaned up
+            # 6. Nginx is tested and reloaded once before app restart.
+            with open(os.path.join(tmpdir, "systemctl.log"), encoding="utf-8") as fh:
+                self.assertIn("reload nginx", fh.read())
+
+            # 7. Incoming files cleaned up
             self.assertEqual(os.listdir(os.path.join(project_dir, "incoming")), [])
 
     def test_failed_health_check_rolls_back_backend_app_jar_and_frontend_dist_safely(self):
@@ -439,8 +529,10 @@ PYSHIM
             )
             self.assertNotEqual(res.returncode, 0)
 
-            # Rollback must restore exact v1 backend/app.jar and v1 frontend/dist while keeping parent file
+            # Rollback must restore exact v1 backend/app.jar, v1 frontend/dist and prior Nginx config.
             self.assertEqual(_sha256(os.path.join(project_dir, "backend", "app.jar")), v1_jar_sha)
+            with open(os.path.join(tmpdir, "nginx-conf.d", "vaccine-rate-limit.conf"), encoding="utf-8") as nfh:
+                self.assertEqual(nfh.read(), "# previous Nginx config retained for rollback test\n")
             with open(os.path.join(project_dir, "frontend", "dist", "index.html"), encoding="utf-8") as fh:
                 self.assertEqual(fh.read(), "v1-stable-html")
             with open(sibling_marker, encoding="utf-8") as fh:

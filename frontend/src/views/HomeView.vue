@@ -275,9 +275,15 @@
               </div>
             </div>
 
-            <div v-if="showLoginTurnstile" class="form-group turnstile-box">
-              <div ref="loginTurnstileEl"></div>
-            </div>
+            <HumanChallengeBox
+              ref="loginChallengeRef"
+              v-model:captchaCode="loginCaptchaCode"
+              v-model:captchaId="loginCaptchaId"
+              v-model:turnstileToken="loginTurnstileToken"
+              :channel-hint="loginChannelHint"
+              :security-config="securityConfig"
+              :visible="showLoginChallenge"
+            />
 
             <LoginMessage :data="loginMsgData" />
 
@@ -456,9 +462,15 @@
               </div>
             </div>
 
-            <div v-if="showRegTurnstile" class="form-group turnstile-box">
-              <div ref="regTurnstileEl"></div>
-            </div>
+            <HumanChallengeBox
+              ref="regChallengeRef"
+              v-model:captchaCode="regCaptchaCode"
+              v-model:captchaId="regCaptchaId"
+              v-model:turnstileToken="regTurnstileToken"
+              :channel-hint="regChannelHint"
+              :security-config="securityConfig"
+              :visible="showRegChallenge"
+            />
 
             <LoginMessage :data="regMsgData" />
 
@@ -605,9 +617,15 @@
                 type="password"
               />
             </div>
-            <div v-if="securityConfig.turnstileEnabled" class="form-group turnstile-box">
-              <div ref="forgotTurnstileEl"></div>
-            </div>
+            <HumanChallengeBox
+              ref="forgotChallengeRef"
+              v-model:captchaCode="forgotCaptchaCode"
+              v-model:captchaId="forgotCaptchaId"
+              v-model:turnstileToken="forgotTurnstileToken"
+              :channel-hint="forgotChannelHint"
+              :security-config="securityConfig"
+              :visible="showForgotChallenge"
+            />
             <LoginMessage :data="forgotMsgData" />
             <div class="forgot-actions">
               <button class="btn btn-outline" type="button" @click="closeForgotModal">取消</button>
@@ -650,6 +668,7 @@ import SiteFooter from '@/components/SiteFooter.vue'
 import NewsCarousel from '@/components/NewsCarousel.vue'
 import LoginMessage from '@/components/LoginMessage.vue'
 import ModalMessage from '@/components/ModalMessage.vue'
+import HumanChallengeBox from '@/components/HumanChallengeBox.vue'
 import {useAuthStore} from '@/stores/auth'
 
 const router = useRouter()
@@ -800,79 +819,42 @@ function scrollToAuth() {
   document.getElementById('auth-panel')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
 }
 
-// ── Turnstile 人机验证 ─────────────────────────────────────
+// ── 双通道人机验证（Turnstile + 本地图形验证码） ──────────────────
 const securityConfig = reactive({
   turnstileEnabled: false,
   turnstileMode: 'off',
-  turnstileSiteKey: ''
+  turnstileSiteKey: '',
+  localCaptchaEnabled: true,
+  turnstileFallbackToLocal: true
 })
 const loginCaptchaTriggered = ref(false)
 const regCaptchaTriggered = ref(false)
+const forgotCaptchaTriggered = ref(false)
+const loginChannelHint = ref('auto')
+const regChannelHint = ref('auto')
+const forgotChannelHint = ref('auto')
 const loginTurnstileToken = ref('')
 const regTurnstileToken = ref('')
 const forgotTurnstileToken = ref('')
-const loginTurnstileEl = ref(null)
-const regTurnstileEl = ref(null)
-const forgotTurnstileEl = ref(null)
-let loginWidgetId = null
-let regWidgetId = null
-let forgotWidgetId = null
+const loginCaptchaId = ref('')
+const regCaptchaId = ref('')
+const forgotCaptchaId = ref('')
+const loginCaptchaCode = ref('')
+const regCaptchaCode = ref('')
+const forgotCaptchaCode = ref('')
+const loginChallengeRef = ref(null)
+const regChallengeRef = ref(null)
+const forgotChallengeRef = ref(null)
 
-const showLoginTurnstile = computed(() =>
-  securityConfig.turnstileEnabled && (securityConfig.turnstileMode === 'always' || loginCaptchaTriggered.value)
+const showLoginChallenge = computed(() =>
+  loginCaptchaTriggered.value || (securityConfig.turnstileEnabled && securityConfig.turnstileMode === 'always')
 )
-const showRegTurnstile = computed(() =>
-  securityConfig.turnstileEnabled && (securityConfig.turnstileMode === 'always' || regCaptchaTriggered.value)
+const showRegChallenge = computed(() =>
+  regCaptchaTriggered.value || (securityConfig.turnstileEnabled && securityConfig.turnstileMode === 'always')
 )
-
-function ensureTurnstileScript() {
-  if (!securityConfig.turnstileEnabled || !securityConfig.turnstileSiteKey) return Promise.resolve(false)
-  if (window.turnstile) return Promise.resolve(true)
-  return new Promise((resolve) => {
-    const existing = document.querySelector('script[data-turnstile-api]')
-    if (existing) {
-      existing.addEventListener('load', () => resolve(Boolean(window.turnstile)))
-      return
-    }
-    const script = document.createElement('script')
-    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
-    script.async = true
-    script.defer = true
-    script.dataset.turnstileApi = '1'
-    script.onload = () => resolve(Boolean(window.turnstile))
-    script.onerror = () => resolve(false)
-    document.head.appendChild(script)
-  })
-}
-
-async function renderTurnstileWidget(targetEl, currentWidgetId, onToken) {
-  if (!securityConfig.turnstileEnabled || !securityConfig.turnstileSiteKey || !targetEl) return currentWidgetId
-  const ready = await ensureTurnstileScript()
-  if (!ready || !window.turnstile) return currentWidgetId
-  if (currentWidgetId !== null) {
-    window.turnstile.reset(currentWidgetId)
-    return currentWidgetId
-  }
-  return window.turnstile.render(targetEl, {
-    sitekey: securityConfig.turnstileSiteKey,
-    callback: (token) => onToken(token),
-    'expired-callback': () => onToken('')
-  })
-}
-
-watch(showLoginTurnstile, async (visible) => {
-  if (visible) {
-    await nextTick()
-    loginWidgetId = await renderTurnstileWidget(loginTurnstileEl.value, loginWidgetId, (t) => { loginTurnstileToken.value = t })
-  }
-})
-
-watch(showRegTurnstile, async (visible) => {
-  if (visible) {
-    await nextTick()
-    regWidgetId = await renderTurnstileWidget(regTurnstileEl.value, regWidgetId, (t) => { regTurnstileToken.value = t })
-  }
-})
+const showForgotChallenge = computed(() =>
+  forgotCaptchaTriggered.value || (securityConfig.turnstileEnabled && securityConfig.turnstileMode === 'always')
+)
 
 // ── 邮箱验证码 ───────────────────────────────────────────
 const EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\.(?:[A-Za-z]{2,}|xn--[A-Za-z0-9]+)$/
@@ -951,13 +933,22 @@ async function handleSendCode() {
   codeSending.value = true
   let result
   try {
-    result = await auth.sendEmailCode(email, 'REGISTER', regTurnstileToken.value || null)
+    result = await auth.sendEmailCode(email, 'REGISTER', {
+      turnstileToken: regTurnstileToken.value,
+      captchaId: regCaptchaId.value,
+      captchaCode: regCaptchaCode.value
+    })
   } finally {
     codeSending.value = false
   }
 
   if (result.error) {
-    if (result.captchaRequired) regCaptchaTriggered.value = true
+    if (result.captchaRequired) {
+      regCaptchaTriggered.value = true
+      if (result.challengeChannel) regChannelHint.value = result.challengeChannel
+      await nextTick()
+      regChallengeRef.value?.refresh()
+    }
     regMsgData.value = {error: result.error}
     if (result.retryAfter > 0) startCountdown(result.retryAfter)
     showAlert(result.error, 'error')
@@ -965,6 +956,9 @@ async function handleSendCode() {
   }
 
   regMsgData.value = null
+  regTurnstileToken.value = ''
+  regCaptchaId.value = ''
+  regCaptchaCode.value = ''
   const minutes = Math.max(1, Math.round((result.expireSeconds || 600) / 60))
   codeSentEmail.value = email.toLowerCase()
   regForm.emailCode = ''
@@ -986,15 +980,28 @@ async function handleSendForgotCode() {
   forgotCodeSending.value = true
   let result
   try {
-    result = await auth.sendEmailCode(email, 'PASSWORD_RESET', forgotTurnstileToken.value || null)
+    result = await auth.sendEmailCode(email, 'PASSWORD_RESET', {
+      turnstileToken: forgotTurnstileToken.value,
+      captchaId: forgotCaptchaId.value,
+      captchaCode: forgotCaptchaCode.value
+    })
   } finally {
     forgotCodeSending.value = false
   }
   if (result.error) {
+    if (result.captchaRequired) {
+      forgotCaptchaTriggered.value = true
+      if (result.challengeChannel) forgotChannelHint.value = result.challengeChannel
+      await nextTick()
+      forgotChallengeRef.value?.refresh()
+    }
     forgotMsgData.value = {error: result.error}
     if (result.retryAfter > 0) startForgotCountdown(result.retryAfter)
     return
   }
+  forgotTurnstileToken.value = ''
+  forgotCaptchaId.value = ''
+  forgotCaptchaCode.value = ''
   forgotSentEmail.value = email.toLowerCase()
   showAlert(`若邮箱已绑定有效账户，重置验证码已发送至 ${result.maskedEmail}`, 'success')
   startForgotCountdown(result.resendAfter || 60)
@@ -1006,9 +1013,9 @@ async function openForgotModal() {
     forgotForm.email = loginForm.account.trim()
   }
   showForgotModal.value = true
-  if (securityConfig.turnstileEnabled) {
+  if (showForgotChallenge.value) {
     await nextTick()
-    forgotWidgetId = await renderTurnstileWidget(forgotTurnstileEl.value, forgotWidgetId, (t) => { forgotTurnstileToken.value = t })
+    forgotChallengeRef.value?.refresh()
   }
 }
 
@@ -1041,9 +1048,17 @@ async function handleResetPassword() {
     emailCode: forgotForm.emailCode.trim(),
     newPassword: forgotForm.newPassword,
     confirmPassword: forgotForm.confirmPassword,
-    turnstileToken: forgotTurnstileToken.value || undefined
+    turnstileToken: forgotTurnstileToken.value || undefined,
+    captchaId: forgotCaptchaId.value || undefined,
+    captchaCode: forgotCaptchaCode.value || undefined
   })
   if (result.error) {
+    if (result.captchaRequired) {
+      forgotCaptchaTriggered.value = true
+      if (result.challengeChannel) forgotChannelHint.value = result.challengeChannel
+      await nextTick()
+      forgotChallengeRef.value?.refresh()
+    }
     forgotMsgData.value = {error: result.error}
     return
   }
@@ -1054,6 +1069,10 @@ async function handleResetPassword() {
   forgotForm.emailCode = ''
   forgotForm.newPassword = ''
   forgotForm.confirmPassword = ''
+  forgotTurnstileToken.value = ''
+  forgotCaptchaId.value = ''
+  forgotCaptchaCode.value = ''
+  forgotCaptchaTriggered.value = false
   clearForgotCountdown()
   closeForgotModal()
   activeTab.value = 'user-login'
@@ -1067,10 +1086,18 @@ async function handleLogin() {
   const result = await auth.login(
     loginForm.account.trim(),
     loginForm.password,
-    loginTurnstileToken.value || null
+    {
+      turnstileToken: loginTurnstileToken.value,
+      captchaId: loginCaptchaId.value,
+      captchaCode: loginCaptchaCode.value
+    }
   )
   if (!result.error && !result.frozen) {
     loginMsgData.value = null
+    loginTurnstileToken.value = ''
+    loginCaptchaId.value = ''
+    loginCaptchaCode.value = ''
+    loginCaptchaTriggered.value = false
     showAlert('登录成功！正在跳转...')
     setTimeout(() => {
       if (auth.isAdmin) router.push('/admin')
@@ -1079,9 +1106,9 @@ async function handleLogin() {
   } else {
     if (result.captchaRequired) {
       loginCaptchaTriggered.value = true
-      if (loginWidgetId !== null && window.turnstile) {
-        window.turnstile.reset(loginWidgetId)
-      }
+      if (result.challengeChannel) loginChannelHint.value = result.challengeChannel
+      await nextTick()
+      loginChallengeRef.value?.refresh()
     }
     loginMsgData.value = result
     if (result.frozen) {
@@ -1139,6 +1166,8 @@ async function handleRegister() {
   }
   if (rawPhone) payload.phone = rawPhone
   if (regTurnstileToken.value) payload.turnstileToken = regTurnstileToken.value
+  if (regCaptchaId.value) payload.captchaId = regCaptchaId.value
+  if (regCaptchaCode.value) payload.captchaCode = regCaptchaCode.value
 
   const result = await auth.registerUser(payload)
   if (!result.error) {
@@ -1153,10 +1182,19 @@ async function handleRegister() {
     regForm.phone = ''
     regForm.email = ''
     regForm.emailCode = ''
+    regTurnstileToken.value = ''
+    regCaptchaId.value = ''
+    regCaptchaCode.value = ''
+    regCaptchaTriggered.value = false
     codeSentEmail.value = ''
     clearCountdown()
   } else {
-    if (result.captchaRequired) regCaptchaTriggered.value = true
+    if (result.captchaRequired) {
+      regCaptchaTriggered.value = true
+      if (result.challengeChannel) regChannelHint.value = result.challengeChannel
+      await nextTick()
+      regChallengeRef.value?.refresh()
+    }
     regMsgData.value = result
   }
 }
@@ -1172,10 +1210,8 @@ onMounted(async () => {
   securityConfig.turnstileEnabled = Boolean(cfg.turnstileEnabled)
   securityConfig.turnstileMode = cfg.turnstileMode || 'off'
   securityConfig.turnstileSiteKey = cfg.turnstileSiteKey || ''
-  if (showLoginTurnstile.value) {
-    await nextTick()
-    loginWidgetId = await renderTurnstileWidget(loginTurnstileEl.value, loginWidgetId, (t) => { loginTurnstileToken.value = t })
-  }
+  securityConfig.localCaptchaEnabled = cfg.localCaptchaEnabled !== false
+  securityConfig.turnstileFallbackToLocal = cfg.turnstileFallbackToLocal !== false
 })
 
 onUnmounted(() => {

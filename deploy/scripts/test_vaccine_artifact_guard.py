@@ -228,8 +228,20 @@ class VaccineArtifactGuardTest(unittest.TestCase):
             jar_path = os.path.join(incoming, guard.JAR_FILENAME)
             tar_path = os.path.join(incoming, guard.FRONTEND_TAR_FILENAME)
             sums_path = os.path.join(incoming, guard.CHECKSUMS_FILENAME)
+            nginx_path = os.path.join(incoming, guard.NGINX_CONFIG_FILENAME)
 
             jar_sha = _create_valid_boot_jar(jar_path)
+            with open(nginx_path, "w", encoding="utf-8", newline="\n") as nfh:
+                nfh.write(
+                    'map $uri $vaccine_email_code_limit_key {\n'
+                    '    default "";\n'
+                    '    /api/auth/email-code $binary_remote_addr;\n'
+                    '}\n\n'
+                    'limit_req_zone $vaccine_email_code_limit_key\n'
+                    '    zone=vaccine_email_code_ip:10m\n'
+                    '    rate=10r/m;\n'
+                )
+            nginx_sha = _sha256_file(nginx_path)
 
             def build_vue(tf):
                 _add_dir(tf, ".")
@@ -241,7 +253,11 @@ class VaccineArtifactGuardTest(unittest.TestCase):
 
             tar_sha = _build_tar_gz(tar_path, build_vue)
             with open(sums_path, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(f"{jar_sha}  {guard.JAR_FILENAME}\n{tar_sha}  {guard.FRONTEND_TAR_FILENAME}\n")
+                fh.write(
+                    f"{jar_sha}  {guard.JAR_FILENAME}\n"
+                    f"{tar_sha}  {guard.FRONTEND_TAR_FILENAME}\n"
+                    f"{nginx_sha}  {guard.NGINX_CONFIG_FILENAME}\n"
+                )
 
             now_ts = int(time.time())
             with open(manifest, "w", encoding="utf-8") as fh:
@@ -252,6 +268,7 @@ class VaccineArtifactGuardTest(unittest.TestCase):
                         "artifactDigests": {
                             guard.JAR_FILENAME: jar_sha,
                             guard.FRONTEND_TAR_FILENAME: tar_sha,
+                            guard.NGINX_CONFIG_FILENAME: nginx_sha,
                         },
                     },
                     fh,
@@ -260,6 +277,8 @@ class VaccineArtifactGuardTest(unittest.TestCase):
             result = guard.stage_verify_and_extract(incoming, staging, manifest)
             self.assertEqual(result["jarSha256"], jar_sha)
             self.assertEqual(result["frontendSha256"], tar_sha)
+            self.assertEqual(result["nginxSha256"], nginx_sha)
+            self.assertTrue(os.path.isfile(result["stagedNginxConfig"]))
             self.assertTrue(os.path.isfile(os.path.join(result["stagedFrontendDir"], "index.html")))
             self.assertTrue(os.path.isfile(os.path.join(result["stagedFrontendDir"], "assets", "app-1234.js")))
             # Single-use sealed manifest must be consumed
@@ -272,7 +291,11 @@ class VaccineArtifactGuardTest(unittest.TestCase):
             os.unlink(jar_path + ".tmp")
             tampered_jar_sha = _sha256_file(jar_path)
             with open(sums_path, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(f"{tampered_jar_sha}  {guard.JAR_FILENAME}\n{tar_sha}  {guard.FRONTEND_TAR_FILENAME}\n")
+                fh.write(
+                    f"{tampered_jar_sha}  {guard.JAR_FILENAME}\n"
+                    f"{tar_sha}  {guard.FRONTEND_TAR_FILENAME}\n"
+                    f"{nginx_sha}  {guard.NGINX_CONFIG_FILENAME}\n"
+                )
 
             # Re-seal original good digests from CI -> must reject tampered JAR even though SHA256SUMS.txt matches!
             now_ts2 = int(time.time())
@@ -284,6 +307,7 @@ class VaccineArtifactGuardTest(unittest.TestCase):
                         "artifactDigests": {
                             guard.JAR_FILENAME: jar_sha,
                             guard.FRONTEND_TAR_FILENAME: tar_sha,
+                            guard.NGINX_CONFIG_FILENAME: nginx_sha,
                         },
                     },
                     fh,
@@ -292,6 +316,27 @@ class VaccineArtifactGuardTest(unittest.TestCase):
             os.makedirs(staging2)
             with self.assertRaises(guard.ArtifactGuardError):
                 guard.stage_verify_and_extract(incoming, staging2, manifest)
+
+    def test_nginx_config_rejects_unapproved_global_or_broadened_limits(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config = os.path.join(tmpdir, "vaccine-rate-limit.conf")
+            unsafe_configs = [
+                # A second route key would silently broaden protection beyond the email-code endpoint.
+                'map $uri $vaccine_email_code_limit_key { default ""; /api/auth/email-code $binary_remote_addr; /api/login $binary_remote_addr; } '
+                'limit_req_zone $vaccine_email_code_limit_key zone=vaccine_email_code_ip:10m rate=10r/m;',
+                # A different key could trust caller-controlled headers instead of the TCP peer IP.
+                'map $http_x_forwarded_for $vaccine_email_code_limit_key { default ""; /api/auth/email-code $binary_remote_addr; } '
+                'limit_req_zone $vaccine_email_code_limit_key zone=vaccine_email_code_ip:10m rate=10r/m;',
+                # A changed zone or rate must be reviewed deliberately, not accepted as the production policy.
+                'map $uri $vaccine_email_code_limit_key { default ""; /api/auth/email-code $binary_remote_addr; } '
+                'limit_req_zone $vaccine_email_code_limit_key zone=other_zone:10m rate=100r/s;',
+            ]
+            for unsafe in unsafe_configs:
+                with self.subTest(config=unsafe):
+                    with open(config, "w", encoding="utf-8") as fh:
+                        fh.write(unsafe)
+                    with self.assertRaises(guard.ArtifactGuardError):
+                        guard.validate_nginx_rate_limit_config(config)
 
     def test_incoming_hardlink_and_symlink_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -2,7 +2,7 @@
 Unit tests for deploy/scripts/vaccine-env-sync.py covering:
 - Non-destructive env merge preserving DB/Redis/JWT/APP_PORT and chmod 600
 - Ed25519 CI manifest signature validation (valid, wrong key/sig, tampered commitSha,
-  tampered jarSha256, tampered frontendSha256, tampered updates / updatesSha256,
+  tampered jarSha256, tampered frontendSha256, tampered nginxSha256, tampered updates / updatesSha256,
   expired TTL, nonce replay, unsigned bypass attempt)
 - Pre-write systemd unit validation (no env modification or nonce consumption on failure)
 - Rollback / original file preservation on env write or manifest write error
@@ -51,6 +51,7 @@ def _build_signed_manifest(
     run_id: str = "123456789",
     jar_sha: str = "1" * 64,
     frontend_sha: str = "2" * 64,
+    nginx_sha: str = "4" * 64,
     updates: dict | None = None,
     updates_sha: str | None = None,
     issued_at: int = 1797312000,
@@ -68,6 +69,7 @@ def _build_signed_manifest(
         "workflowRunId": run_id,
         "jarSha256": jar_sha,
         "frontendSha256": frontend_sha,
+        "nginxSha256": nginx_sha,
         "updatesSha256": computed_updates_sha,
         "issuedAt": issued_at,
         "expiresAt": expires_at,
@@ -109,7 +111,10 @@ class VaccineEnvSyncTest(unittest.TestCase):
                 "APP_PORT=8081\n"
                 "MYSQL_PASSWORD=dummy-db-0000\n"
                 "REDIS_HOST=127.0.0.1\n"
-                "JWT_SECRET=dummy-jwt-0000\n"
+                "JWT_SECRET=fixture-jwt-secret-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ\n"
+                "MAIL_REDIS_KEY_HMAC_SECRET=fixture-mail-hmac-secret-0123456789-abcdefghijklmnopqrstuvwxyz\n"
+                "MAIL_ENABLED=false\n"
+                "MAIL_PROVIDER=tencent\n"
             )
         with open(pub_path, "wb") as pfh:
             pfh.write(self.pub_pem)
@@ -177,13 +182,16 @@ class VaccineEnvSyncTest(unittest.TestCase):
             self.assertEqual(sealed["updatesSha256"], sync_mod.canonical_updates_sha256(updates))
             self.assertEqual(sealed["artifactDigests"]["vaccine-appointment-system.jar"], manifest["jarSha256"])
             self.assertEqual(sealed["artifactDigests"]["frontend-dist.tar.gz"], manifest["frontendSha256"])
+            self.assertEqual(sealed["artifactDigests"]["vaccine-rate-limit.conf"], manifest["nginxSha256"])
 
             with open(env_path, "r", encoding="utf-8") as efh:
                 updated_env = efh.read()
             self.assertIn("APP_PORT=8081", updated_env)
             self.assertIn("MYSQL_PASSWORD=dummy-db-0000", updated_env)
             self.assertIn("REDIS_HOST=127.0.0.1", updated_env)
-            self.assertIn("JWT_SECRET=dummy-jwt-0000", updated_env)
+            self.assertIn("JWT_SECRET=fixture-jwt-secret-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ", updated_env)
+            self.assertIn("MAIL_REDIS_KEY_HMAC_SECRET=fixture-mail-hmac-secret-0123456789-abcdefghijklmnopqrstuvwxyz", updated_env)
+            self.assertIn("MAIL_ENABLED=true", updated_env)
 
             combined = stdout_buf.getvalue() + stderr_buf.getvalue()
             self.assertNotIn("mock-id-alpha-0001", combined)
@@ -237,7 +245,15 @@ class VaccineEnvSyncTest(unittest.TestCase):
             )
             self.assertFalse(ok)
 
-            # 5. Expired signature
+            # 5. Tampered nginxSha256 after signing
+            tamper_nginx = _build_signed_manifest(self.priv_key, issued_at=1797312000, expires_at=1797312900)
+            tamper_nginx["nginxSha256"] = "7" * 64
+            ok, _, _ = sync_mod.verify_and_consume_signed_manifest(
+                tamper_nginx, pubkey_file=pub_path, nonce_store_file=nonce_path, now_ts=base_now
+            )
+            self.assertFalse(ok)
+
+            # 6. Expired signature
             expired = _build_signed_manifest(self.priv_key, issued_at=1797312000, expires_at=1797312050)
             ok, _, err_exp = sync_mod.verify_and_consume_signed_manifest(
                 expired, pubkey_file=pub_path, nonce_store_file=nonce_path, now_ts=base_now
@@ -313,6 +329,41 @@ class VaccineEnvSyncTest(unittest.TestCase):
             )
             self.assertEqual(rc_wrong_repo, 1)
             self.assertFalse(os.path.exists(manifest_path))
+
+    def test_empty_updates_are_valid_for_non_destructive_routine_deploys(self):
+        ok, cleaned, error = sync_mod.validate_updates_payload({})
+        self.assertTrue(ok)
+        self.assertEqual(cleaned, {})
+        self.assertEqual(error, "")
+
+    def test_disabled_mail_does_not_require_ses_credentials(self):
+        ok, summary, missing = sync_mod.validate_effective_mail_config(
+            {"MAIL_ENABLED": "false", "MAIL_PROVIDER": "tencent"}
+        )
+        self.assertTrue(ok)
+        self.assertIn("mail_delivery=disabled", summary)
+        self.assertEqual(missing, [])
+
+    def test_production_hmac_must_exist_be_strong_and_differ_from_jwt(self):
+        jwt = "fixture-jwt-secret-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        hmac = "fixture-mail-hmac-secret-0123456789-abcdefghijklmnopqrstuvwxyz"
+        ok, _, missing = sync_mod.validate_effective_security_config(
+            {"JWT_SECRET": jwt, "MAIL_REDIS_KEY_HMAC_SECRET": hmac}
+        )
+        self.assertTrue(ok)
+        self.assertEqual(missing, [])
+
+        ok_missing, _, missing_fields = sync_mod.validate_effective_security_config(
+            {"JWT_SECRET": jwt}
+        )
+        self.assertFalse(ok_missing)
+        self.assertIn("MAIL_REDIS_KEY_HMAC_SECRET (minimum 32 non-placeholder characters)", missing_fields)
+
+        ok_same, _, same_fields = sync_mod.validate_effective_security_config(
+            {"JWT_SECRET": jwt, "MAIL_REDIS_KEY_HMAC_SECRET": jwt}
+        )
+        self.assertFalse(ok_same)
+        self.assertIn("MAIL_REDIS_KEY_HMAC_SECRET must be independent from JWT_SECRET", same_fields)
 
     def test_rejects_extra_fields_newlines_empty_values_and_cli_args(self):
         invalid_payloads = [
@@ -480,7 +531,12 @@ class VaccineEnvSyncTest(unittest.TestCase):
             secret_id = "mock-leak-id-0001"
             secret_key = "mock-leak-key-0002"
             with open(env_path, "w", encoding="utf-8") as fh:
-                fh.write(f"TENCENT_SES_SECRET_ID={secret_id}\nTENCENT_SES_SECRET_KEY={secret_key}\n")
+                fh.write(
+                    "MAIL_ENABLED=true\nMAIL_PROVIDER=tencent\n"
+                    "JWT_SECRET=fixture-jwt-secret-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ\n"
+                    "MAIL_REDIS_KEY_HMAC_SECRET=fixture-mail-hmac-secret-0123456789-abcdefghijklmnopqrstuvwxyz\n"
+                    f"TENCENT_SES_SECRET_ID={secret_id}\nTENCENT_SES_SECRET_KEY={secret_key}\n"
+                )
 
             active_ok = subprocess.CompletedProcess([], 0, stdout="active\n")
             inv_ok = subprocess.CompletedProcess([], 0, stdout="0123456789abcdef0123456789abcdef\n")
@@ -501,11 +557,45 @@ class VaccineEnvSyncTest(unittest.TestCase):
             self.assertNotIn(secret_id, out.getvalue())
             self.assertNotIn(secret_key, out.getvalue())
 
+    def test_post_deploy_check_accepts_explicitly_disabled_mail_without_ses_credentials(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env_path = os.path.join(tmpdir, "vaccine-appointment-system.env")
+            with open(env_path, "w", encoding="utf-8") as fh:
+                fh.write(
+                    "MAIL_ENABLED=false\nMAIL_PROVIDER=tencent\n"
+                    "JWT_SECRET=fixture-jwt-secret-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ\n"
+                    "MAIL_REDIS_KEY_HMAC_SECRET=fixture-mail-hmac-secret-0123456789-abcdefghijklmnopqrstuvwxyz\n"
+                )
+
+            active_ok = subprocess.CompletedProcess([], 0, stdout="active\n")
+            inv_ok = subprocess.CompletedProcess([], 0, stdout="0123456789abcdef0123456789abcdef\n")
+            logs_ok = subprocess.CompletedProcess(
+                [],
+                0,
+                stdout=(
+                    "2026-12-16 INFO MailConfigurationDiagnostics : "
+                    "邮件服务配置自检: enabled=false provider=tencent profiles=prod "
+                    "dotEnvMailLoaded=false（当前环境已显式关闭发信）\n"
+                ),
+            )
+            out = io.StringIO()
+            with patch("subprocess.run", side_effect=[active_ok, inv_ok, logs_ok]), redirect_stdout(out):
+                rc = sync_mod.run_post_deploy_check({"action": "post-deploy-check"}, env_file=env_path)
+            self.assertEqual(rc, 0)
+            self.assertIn("enabled=false", out.getvalue())
+            self.assertIn("Post-deploy systemd and sanitized mail diagnostics check PASSED.", out.getvalue())
+
     def test_post_deploy_check_fails_on_missing_or_misconfigured_startup_logs(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             env_path = os.path.join(tmpdir, "vaccine-appointment-system.env")
             with open(env_path, "w", encoding="utf-8") as fh:
-                fh.write("MAIL_ENABLED=true\n")
+                fh.write(
+                    "MAIL_ENABLED=true\nMAIL_PROVIDER=tencent\n"
+                    "JWT_SECRET=fixture-jwt-secret-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ\n"
+                    "MAIL_REDIS_KEY_HMAC_SECRET=fixture-mail-hmac-secret-0123456789-abcdefghijklmnopqrstuvwxyz\n"
+                    "TENCENT_SES_SECRET_ID=mock-id-for-post-check\n"
+                    "TENCENT_SES_SECRET_KEY=mock-key-for-post-check\n"
+                )
 
             active_ok = subprocess.CompletedProcess([], 0, stdout="active\n")
             inv_ok = subprocess.CompletedProcess([], 0, stdout="fedcba9876543210fedcba9876543210\n")
@@ -522,7 +612,7 @@ class VaccineEnvSyncTest(unittest.TestCase):
             # 2. Bad journal logs cases: missing log, incomplete, enabled=false, provider=smtp, configured=false
             bad_journal_outputs = [
                 ("2026-12-15 INFO Started VaccineAppointmentApplication\n", "Missing mail configuration startup diagnostic log"),
-                ("2026-12-15 WARN 邮件服务配置不完整: enabled=true provider=tencent configured=false\n", "did not pass"),
+                ("2026-12-15 WARN 邮件服务配置不完整: enabled=true provider=tencent configured=false\n", "incomplete mail configuration"),
                 ("2026-12-15 INFO 邮件服务配置自检: enabled=false provider=tencent configured=true\n", "did not pass"),
                 ("2026-12-15 INFO 邮件服务配置自检通过: enabled=true provider=smtp configured=true\n", "provider=tencent"),
                 ("2026-12-15 INFO 邮件服务配置自检通过: enabled=true provider=tencent configured=false\n", "configured=true"),
@@ -632,6 +722,10 @@ class VaccineEnvSyncTest(unittest.TestCase):
         deploy_steps = wf["jobs"]["deploy-production"]["steps"]
         step_runs = "\n".join(s.get("run", "") for s in deploy_steps)
         self.assertNotIn("post-deploy-check", step_runs)
+        sync_step = next(s for s in deploy_steps if "Validate existing production environment" in s.get("name", ""))
+        for key in ("MAIL_ENABLED", "MAIL_PROVIDER", "TENCENT_SES_SECRET_ID", "TENCENT_SES_SECRET_KEY", "MAIL_REDIS_KEY_HMAC_SECRET"):
+            self.assertNotIn(key, sync_step.get("env", {}))
+        self.assertIn("updates = {}", sync_step.get("run", ""))
 
 
 if __name__ == "__main__":

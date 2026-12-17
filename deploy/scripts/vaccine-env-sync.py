@@ -67,6 +67,7 @@ ALLOWED_MANIFEST_KEYS = frozenset(
         "workflowRunId",
         "jarSha256",
         "frontendSha256",
+        "nginxSha256",
         "updatesSha256",
         "issuedAt",
         "expiresAt",
@@ -108,8 +109,10 @@ def parse_env_content(text: str) -> Dict[str, str]:
 
 
 def validate_updates_payload(updates: Any) -> Tuple[bool, Dict[str, str], str]:
-    if not isinstance(updates, dict) or not updates:
-        return False, {}, "Field 'updates' must be a non-empty JSON object."
+    # An empty update object is valid: routine app releases must validate and preserve
+    # the existing VPS environment without transporting or rewriting mail credentials.
+    if not isinstance(updates, dict):
+        return False, {}, "Field 'updates' must be a JSON object."
 
     unknown_keys = sorted(set(updates.keys()) - ALLOWED_UPDATE_KEY_SET)
     if unknown_keys:
@@ -132,8 +135,8 @@ def validate_updates_payload(updates: Any) -> Tuple[bool, Dict[str, str], str]:
             if not is_non_placeholder_secret(val):
                 return False, {}, f"Secret field {key} rejected as placeholder value."
 
-        if key == "MAIL_ENABLED" and val.lower() != "true":
-            return False, {}, "MAIL_ENABLED must be 'true' for production sync."
+        if key == "MAIL_ENABLED" and val.lower() not in ("true", "false"):
+            return False, {}, "MAIL_ENABLED must be either 'true' or 'false'."
         if key == "MAIL_PROVIDER" and val.lower() != "tencent":
             return False, {}, "MAIL_PROVIDER must be 'tencent' for production sync."
         if key == "TENCENT_SES_TEMPLATE_ID" and (not val.isdigit() or int(val) <= 0):
@@ -145,8 +148,17 @@ def validate_updates_payload(updates: Any) -> Tuple[bool, Dict[str, str], str]:
 
         cleaned[key] = val.lower() if key in ("MAIL_ENABLED", "MAIL_PROVIDER") else val
 
-    if "TENCENT_SES_SECRET_ID" not in cleaned or "TENCENT_SES_SECRET_KEY" not in cleaned:
-        return False, {}, "Both TENCENT_SES_SECRET_ID and TENCENT_SES_SECRET_KEY are required."
+    # If an explicit enable is requested, both SES credentials are mandatory.
+    # If mail is explicitly disabled, SES credentials must not be changed in the same
+    # payload; the existing VPS values remain untouched.
+    mail_enabled = cleaned.get("MAIL_ENABLED")
+    has_ses_credentials = any(key in cleaned for key in SECRET_UPDATE_KEYS)
+    if mail_enabled == "true" and not SECRET_UPDATE_KEYS.issubset(cleaned.keys()):
+        return False, {}, "Both TENCENT_SES_SECRET_ID and TENCENT_SES_SECRET_KEY are required when MAIL_ENABLED=true."
+    if mail_enabled == "false" and has_ses_credentials:
+        return False, {}, "SES credentials cannot be updated while MAIL_ENABLED=false; existing VPS credentials must be preserved."
+    if mail_enabled is None and has_ses_credentials and not SECRET_UPDATE_KEYS.issubset(cleaned.keys()):
+        return False, {}, "Both TENCENT_SES_SECRET_ID and TENCENT_SES_SECRET_KEY are required for SES credential updates."
 
     return True, cleaned, ""
 
@@ -165,12 +177,13 @@ def canonical_updates_sha256(clean_updates: Dict[str, str]) -> str:
 def canonical_manifest_bytes(manifest: Dict[str, Any]) -> bytes:
     """Deterministic UTF-8 canonical representation signed by CI Ed25519 private key."""
     lines = [
-        "vaccine-ci-manifest-v1",
+        "vaccine-ci-manifest-v2",
         f"repository={manifest['repository']}",
         f"commitSha={manifest['commitSha']}",
         f"workflowRunId={manifest['workflowRunId']}",
         f"jarSha256={manifest['jarSha256']}",
         f"frontendSha256={manifest['frontendSha256']}",
+        f"nginxSha256={manifest['nginxSha256']}",
         f"updatesSha256={manifest['updatesSha256']}",
         f"issuedAt={manifest['issuedAt']}",
         f"expiresAt={manifest['expiresAt']}",
@@ -344,6 +357,7 @@ def verify_and_consume_signed_manifest(
     run_id = raw_manifest["workflowRunId"]
     jar_sha = raw_manifest["jarSha256"]
     frontend_sha = raw_manifest["frontendSha256"]
+    nginx_sha = raw_manifest["nginxSha256"]
     updates_sha = raw_manifest["updatesSha256"]
     issued_at = raw_manifest["issuedAt"]
     expires_at = raw_manifest["expiresAt"]
@@ -360,6 +374,8 @@ def verify_and_consume_signed_manifest(
         return False, None, "Invalid jarSha256 format in signedManifest."
     if not isinstance(frontend_sha, str) or not HEX64_RE.fullmatch(frontend_sha):
         return False, None, "Invalid frontendSha256 format in signedManifest."
+    if not isinstance(nginx_sha, str) or not HEX64_RE.fullmatch(nginx_sha):
+        return False, None, "Invalid nginxSha256 format in signedManifest."
     if not isinstance(updates_sha, str) or not HEX64_RE.fullmatch(updates_sha):
         return False, None, "Invalid updatesSha256 format in signedManifest."
     if expected_updates_sha256 is not None and updates_sha != expected_updates_sha256:
@@ -400,6 +416,7 @@ def verify_and_consume_signed_manifest(
         "artifactDigests": {
             "vaccine-appointment-system.jar": jar_sha,
             "frontend-dist.tar.gz": frontend_sha,
+            "vaccine-rate-limit.conf": nginx_sha,
         },
     }
     return True, sealed, ""
@@ -439,17 +456,22 @@ def merge_env_content(existing_text: str, clean_updates: Dict[str, str]) -> Tupl
 
 
 def validate_effective_mail_config(env_map: Dict[str, str]) -> Tuple[bool, List[str], List[str]]:
-    raw_enabled = env_map.get("MAIL_ENABLED", "true").strip().lower()
-    if raw_enabled != "true":
-        return False, [f"MAIL_ENABLED={raw_enabled}"], ["MAIL_ENABLED"]
-
+    raw_enabled = env_map.get("MAIL_ENABLED", "").strip().lower()
     provider = (env_map.get("MAIL_PROVIDER") or "tencent").strip().lower()
-    summary = [f"MAIL_ENABLED={raw_enabled}", f"MAIL_PROVIDER={provider}"]
+    summary = [f"MAIL_ENABLED={raw_enabled or '<missing>'}", f"MAIL_PROVIDER={provider}"]
     missing: List[str] = []
 
+    if raw_enabled not in ("true", "false"):
+        return False, summary, ["MAIL_ENABLED must be explicitly set to true or false"]
+
     if provider != "tencent":
-        missing.append(f"MAIL_PROVIDER={provider}")
-        return False, summary, missing
+        return False, summary, [f"MAIL_PROVIDER={provider}"]
+
+    # Disabled mail is an intentional supported production state. No SES credentials
+    # are required or rewritten while the mail kill-switch remains false.
+    if raw_enabled == "false":
+        summary.append("mail_delivery=disabled")
+        return True, summary, []
 
     sid = env_map.get("TENCENT_SES_SECRET_ID", "")
     skey = env_map.get("TENCENT_SES_SECRET_KEY", "")
@@ -483,6 +505,25 @@ def validate_effective_mail_config(env_map: Dict[str, str]) -> Tuple[bool, List[
         missing.append("TENCENT_SES_FROM")
     if not template_id.isdigit() or int(template_id) <= 0:
         missing.append("TENCENT_SES_TEMPLATE_ID")
+
+    return len(missing) == 0, summary, missing
+
+
+def validate_effective_security_config(env_map: Dict[str, str]) -> Tuple[bool, List[str], List[str]]:
+    jwt_secret = env_map.get("JWT_SECRET", "").strip()
+    hmac_secret = env_map.get("MAIL_REDIS_KEY_HMAC_SECRET", "").strip()
+    summary = [
+        f"JWT_SECRET_configured={is_non_placeholder_secret(jwt_secret)}",
+        f"MAIL_REDIS_KEY_HMAC_SECRET_configured={len(hmac_secret) >= 32 and is_non_placeholder_secret(hmac_secret)}",
+    ]
+    missing: List[str] = []
+
+    if not is_non_placeholder_secret(jwt_secret):
+        missing.append("JWT_SECRET")
+    if len(hmac_secret) < 32 or any(ch.isspace() for ch in hmac_secret) or not is_non_placeholder_secret(hmac_secret):
+        missing.append("MAIL_REDIS_KEY_HMAC_SECRET (minimum 32 non-placeholder characters)")
+    elif hmac_secret == jwt_secret:
+        missing.append("MAIL_REDIS_KEY_HMAC_SECRET must be independent from JWT_SECRET")
 
     return len(missing) == 0, summary, missing
 
@@ -712,6 +753,17 @@ def run_sync_and_validate(
         )
         return 1
 
+    ok_security, security_summary, security_missing = validate_effective_security_config(parsed)
+    for line in security_summary:
+        print(line)
+    if not ok_security:
+        print(
+            f"ERROR: Required production security configuration is incomplete for {env_file}. "
+            f"Missing/invalid: {', '.join(security_missing)}",
+            file=sys.stderr,
+        )
+        return 1
+
     if not _validate_systemd_unit_config(
         service_name,
         env_file,
@@ -796,6 +848,27 @@ def run_post_deploy_check(
         print(f"ERROR: {service_name} is not active after deployment.", file=sys.stderr)
         return 1
 
+    if os.path.islink(env_file) or not os.path.isfile(env_file):
+        print(f"ERROR: Production environment file missing or unsafe: {env_file}", file=sys.stderr)
+        return 1
+    try:
+        with open(env_file, "r", encoding="utf-8") as fh:
+            effective_env = parse_env_content(fh.read())
+    except OSError:
+        print(f"ERROR: Failed to read production environment file: {env_file}", file=sys.stderr)
+        return 1
+
+    ok_mail, mail_summary, mail_missing = validate_effective_mail_config(effective_env)
+    ok_security, security_summary, security_missing = validate_effective_security_config(effective_env)
+    for line in mail_summary + security_summary:
+        print(line)
+    if not ok_mail:
+        print(f"ERROR: Invalid effective mail configuration: {', '.join(mail_missing)}", file=sys.stderr)
+        return 1
+    if not ok_security:
+        print(f"ERROR: Invalid effective security configuration: {', '.join(security_missing)}", file=sys.stderr)
+        return 1
+
     # 严格限定只读取本次 systemd 启动（InvocationID / ActiveEnterTimestamp）对应的日志
     invocation_id = _systemd_show("InvocationID", service_name)
     journal_cmd = ["journalctl", "-u", service_name]
@@ -829,18 +902,33 @@ def run_post_deploy_check(
     if not latest_diag:
         print("ERROR: Missing mail configuration startup diagnostic log for current service startup.", file=sys.stderr)
         return 1
-    if "邮件服务配置不完整" in latest_diag or "邮件服务配置自检通过" not in latest_diag:
-        print("ERROR: Application did not pass mail configuration startup diagnostic check.", file=sys.stderr)
-        return 1
-    if not re.search(r"(?:^|\s)enabled=true(?:\s|$)", latest_diag):
-        print("ERROR: Startup diagnostic log missing 'enabled=true'.", file=sys.stderr)
+    if "邮件服务配置不完整" in latest_diag:
+        print("ERROR: Application reported incomplete mail configuration.", file=sys.stderr)
         return 1
     if not re.search(r"(?:^|\s)provider=tencent(?:\s|$)", latest_diag):
         print("ERROR: Startup diagnostic log missing 'provider=tencent'.", file=sys.stderr)
         return 1
-    if not re.search(r"(?:^|\s)configured=true(?:\s|$)", latest_diag):
-        print("ERROR: Startup diagnostic log missing 'configured=true'.", file=sys.stderr)
-        return 1
+
+    effective_mail_enabled = effective_env.get("MAIL_ENABLED", "").strip().lower()
+    if effective_mail_enabled == "false":
+        # The production kill-switch is intentionally OFF. The startup diagnostic
+        # must explicitly confirm disabled state; no SES configuration/send is required.
+        if not re.search(r"(?:^|\s)enabled=false(?:\s|$)", latest_diag):
+            print("ERROR: Startup diagnostic does not confirm 'enabled=false'.", file=sys.stderr)
+            return 1
+        if "当前环境已显式关闭发信" not in latest_diag:
+            print("ERROR: Startup diagnostic does not confirm the explicit mail kill-switch.", file=sys.stderr)
+            return 1
+    else:
+        if "邮件服务配置自检通过" not in latest_diag:
+            print("ERROR: Application did not pass mail configuration startup diagnostic check.", file=sys.stderr)
+            return 1
+        if not re.search(r"(?:^|\s)enabled=true(?:\s|$)", latest_diag):
+            print("ERROR: Startup diagnostic log missing 'enabled=true'.", file=sys.stderr)
+            return 1
+        if not re.search(r"(?:^|\s)configured=true(?:\s|$)", latest_diag):
+            print("ERROR: Startup diagnostic log missing 'configured=true'.", file=sys.stderr)
+            return 1
 
     ses_lines = [
         _redact_secrets(line, secrets_to_redact)
@@ -902,7 +990,7 @@ def _load_secrets_for_redaction(env_file: str) -> List[str]:
         try:
             with open(env_file, "r", encoding="utf-8") as fh:
                 parsed = parse_env_content(fh.read())
-            for k in ("TENCENT_SES_SECRET_ID", "TENCENT_SES_SECRET_KEY", "MAIL_PASSWORD", "MYSQL_PASSWORD", "JWT_SECRET", "REDIS_PASSWORD"):
+            for k in ("TENCENT_SES_SECRET_ID", "TENCENT_SES_SECRET_KEY", "MAIL_PASSWORD", "MYSQL_PASSWORD", "JWT_SECRET", "REDIS_PASSWORD", "MAIL_REDIS_KEY_HMAC_SECRET"):
                 v = parsed.get(k, "").strip()
                 if v:
                     secrets.append(v)

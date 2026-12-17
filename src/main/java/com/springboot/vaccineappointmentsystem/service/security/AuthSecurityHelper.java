@@ -36,4 +36,12 @@ public class AuthSecurityHelper {
         }
         return current;
     }
+
+    public SysUser requireSelfOwner(Authentication authentication, Long targetUserId) {
+        SysUser current = requireAuthenticatedUser(authentication);
+        if (targetUserId == null || !current.getId().equals(targetUserId)) {
+            throw new AccessDeniedException("仅允许操作当前登录账号本人的安全设置");
+        }
+        return current;
+    }
 }

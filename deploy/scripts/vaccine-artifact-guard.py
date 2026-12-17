@@ -41,11 +41,13 @@ MANIFEST_MAX_AGE_SECONDS = 1800
 
 JAR_FILENAME = "vaccine-appointment-system.jar"
 FRONTEND_TAR_FILENAME = "frontend-dist.tar.gz"
+NGINX_CONFIG_FILENAME = "vaccine-rate-limit.conf"
 CHECKSUMS_FILENAME = "SHA256SUMS.txt"
 
 MAX_JAR_BYTES = 256 * 1024 * 1024        # 256 MiB
 MAX_TAR_COMPRESSED_BYTES = 32 * 1024 * 1024  # 32 MiB
 MAX_CHECKSUMS_BYTES = 4096
+MAX_NGINX_CONFIG_BYTES = 16 * 1024
 
 MAX_TAR_ENTRIES = 500
 MAX_TAR_SINGLE_FILE_BYTES = 16 * 1024 * 1024  # 16 MiB
@@ -53,6 +55,13 @@ MAX_TAR_TOTAL_UNCOMPRESSED_BYTES = 64 * 1024 * 1024  # 64 MiB
 MAX_PATH_DEPTH = 10
 
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+NGINX_RATE_LIMIT_CONFIG_RE = re.compile(
+    r'\s*map\s+\$uri\s+\$vaccine_email_code_limit_key\s*\{\s*'
+    r'default\s+"";\s*/api/auth/email-code\s+\$binary_remote_addr;\s*\}\s*'
+    r'limit_req_zone\s+\$vaccine_email_code_limit_key\s+'
+    r'zone=vaccine_email_code_ip:10m\s+rate=10r/m;\s*',
+    re.DOTALL,
+)
 CHECKSUM_LINE_RE = re.compile(r"^([0-9a-f]{64})  ([^\s/\\]+)$")
 
 
@@ -124,7 +133,7 @@ def _copy_regular_nofollow(
 
 
 def parse_strict_checksums_file(checksums_text: str) -> Dict[str, str]:
-    """Parse SHA256SUMS.txt allowing strictly the expected two artifact entries."""
+    """Parse SHA256SUMS.txt allowing strictly the expected three release artifacts."""
     parsed: Dict[str, str] = {}
     for raw_line in checksums_text.splitlines():
         line = raw_line.strip()
@@ -134,13 +143,13 @@ def parse_strict_checksums_file(checksums_text: str) -> Dict[str, str]:
         if not match:
             raise ArtifactGuardError(f"Malformed or unsafe line in {CHECKSUMS_FILENAME}: {line!r}")
         digest, filename = match.group(1), match.group(2)
-        if filename not in (JAR_FILENAME, FRONTEND_TAR_FILENAME):
+        if filename not in (JAR_FILENAME, FRONTEND_TAR_FILENAME, NGINX_CONFIG_FILENAME):
             raise ArtifactGuardError(f"Unexpected artifact entry in {CHECKSUMS_FILENAME}: {filename}")
         if filename in parsed:
             raise ArtifactGuardError(f"Duplicate entry in {CHECKSUMS_FILENAME}: {filename}")
         parsed[filename] = digest
 
-    expected = {JAR_FILENAME, FRONTEND_TAR_FILENAME}
+    expected = {JAR_FILENAME, FRONTEND_TAR_FILENAME, NGINX_CONFIG_FILENAME}
     if set(parsed.keys()) != expected:
         missing = sorted(expected - set(parsed.keys()))
         raise ArtifactGuardError(f"Missing required entries in {CHECKSUMS_FILENAME}: {', '.join(missing)}")
@@ -188,7 +197,7 @@ def load_and_verify_sealed_manifest(
     if float(issued_at) > current_time + 300:
         raise ArtifactGuardError("Sealed manifest timestamp is invalid (future timestamp).")
 
-    for name in (JAR_FILENAME, FRONTEND_TAR_FILENAME):
+    for name in (JAR_FILENAME, FRONTEND_TAR_FILENAME, NGINX_CONFIG_FILENAME):
         expected_hex = digests.get(name)
         if not isinstance(expected_hex, str) or not HEX64_RE.fullmatch(expected_hex):
             raise ArtifactGuardError(f"Invalid digest format for {name} in sealed manifest.")
@@ -199,6 +208,25 @@ def load_and_verify_sealed_manifest(
 
     if consume:
         os.unlink(manifest_file)
+
+
+def validate_nginx_rate_limit_config(config_path: str) -> None:
+    """Accept only the narrowly scoped, reviewed email-code IP rate-limit http{} snippet."""
+    try:
+        with open(config_path, "r", encoding="utf-8") as fh:
+            content = fh.read(MAX_NGINX_CONFIG_BYTES + 1)
+    except (OSError, UnicodeError) as exc:
+        raise ArtifactGuardError(f"Unable to read staged Nginx rate-limit config: {exc}") from exc
+
+    if len(content.encode("utf-8")) > MAX_NGINX_CONFIG_BYTES:
+        raise ArtifactGuardError("Nginx rate-limit config exceeds the maximum allowed size.")
+
+    # Ignore comments and blank lines, but reject all directives outside this exact allowlisted shape.
+    uncommented = "\n".join(line.split("#", 1)[0] for line in content.splitlines())
+    if not NGINX_RATE_LIMIT_CONFIG_RE.fullmatch(uncommented):
+        raise ArtifactGuardError(
+            "Nginx config does not match the approved email-code-only map/limit_req_zone policy."
+        )
 
 
 def validate_jar_archive(jar_path: str) -> None:
@@ -441,6 +469,7 @@ def stage_verify_and_extract(
     staged_checksums = os.path.join(artifacts_dir, CHECKSUMS_FILENAME)
     staged_jar = os.path.join(artifacts_dir, JAR_FILENAME)
     staged_tar = os.path.join(artifacts_dir, FRONTEND_TAR_FILENAME)
+    staged_nginx = os.path.join(artifacts_dir, NGINX_CONFIG_FILENAME)
 
     # 1. Safe non-symlink copy into root-private staging (closes TOCTOU races with deploy user)
     _copy_regular_nofollow(os.path.join(incoming_dir, CHECKSUMS_FILENAME), staged_checksums, MAX_CHECKSUMS_BYTES)
@@ -448,6 +477,10 @@ def stage_verify_and_extract(
     tar_sha256 = _copy_regular_nofollow(
         os.path.join(incoming_dir, FRONTEND_TAR_FILENAME), staged_tar, MAX_TAR_COMPRESSED_BYTES
     )
+    nginx_sha256 = _copy_regular_nofollow(
+        os.path.join(incoming_dir, NGINX_CONFIG_FILENAME), staged_nginx, MAX_NGINX_CONFIG_BYTES
+    )
+    validate_nginx_rate_limit_config(staged_nginx)
 
     with open(staged_checksums, "r", encoding="utf-8") as fh:
         checksum_map = parse_strict_checksums_file(fh.read())
@@ -455,6 +488,7 @@ def stage_verify_and_extract(
     actual_digests = {
         JAR_FILENAME: jar_sha256,
         FRONTEND_TAR_FILENAME: tar_sha256,
+        NGINX_CONFIG_FILENAME: nginx_sha256,
     }
     for name, actual in actual_digests.items():
         if checksum_map[name] != actual:
@@ -475,6 +509,8 @@ def stage_verify_and_extract(
         "stagedFrontendDir": frontend_out_dir,
         "jarSha256": jar_sha256,
         "frontendSha256": tar_sha256,
+        "nginxSha256": nginx_sha256,
+        "stagedNginxConfig": staged_nginx,
         "tarStats": tar_stats,
     }
 

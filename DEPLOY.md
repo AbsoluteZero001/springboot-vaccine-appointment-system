@@ -68,18 +68,19 @@ java -jar vaccine-appointment-system-1.0.0.jar
 
 1. 在阿里云轻量应用服务器控制台防火墙放行 `80` / `443` 端口（MySQL `3306`、Redis `6379` 仅限内网或 `127.0.0.1`），确保出网可访问 `ses.tencentcloudapi.com:443`。
 2. 若使用 Docker Compose 部署，复制 `.env.example` 为 `.env`，填入数据库密码、`JWT_SECRET`、`MAIL_PROVIDER=tencent`、`TENCENT_SES_SECRET_ID` 与 `TENCENT_SES_SECRET_KEY` 后执行 `docker compose up -d --build`。
-3. 若使用 GitHub Actions + `systemd` 部署单体 JAR（采用**方案二：GitHub Environment Secrets + CI/CD 自动安全注入 VPS**），生产环境文件位于 `/etc/vaccine-appointment-system.env`（明文运行配置，通过 `root` 权限与 `chmod 600` 保护，而非磁盘加密存储），由 `systemd` 服务 `vaccine-appointment.service`（运行用户 `vaccine`、用户组 `vaccine`）通过 `EnvironmentFile=/etc/vaccine-appointment-system.env` 加载（参考 `deploy/systemd/vaccine-appointment.service` 与 `deploy/env.production.example`），严禁将密钥写入仓库、JAR、Docker 镜像或前端代码。
+3. 若使用 GitHub Actions + `systemd` 部署单体 JAR，生产环境文件位于 `/etc/vaccine-appointment-system.env`（明文运行配置，通过 `root:root` 与 `chmod 600` 保护，而非磁盘加密存储），由 `vaccine-appointment.service` 通过 `EnvironmentFile` 加载。常规 CI/CD 发布只验证并保留该文件，不传输或覆盖 `MAIL_ENABLED`、腾讯云 SES 凭据、`JWT_SECRET`、Redis 密码和 `MAIL_REDIS_KEY_HMAC_SECRET`；生产邮件默认关闭，管理员仅在应用层防刷与人机验证验收后单独启用。
 
-### GitHub Environment Secrets 与 ECS 配置优先级说明（方案二最终安全架构）
+### GitHub Actions 与生产 VPS 环境文件职责
 
 - **本地 IDEA / 开发环境**：通过仓库根目录 `.env`（已被 `.gitignore` 忽略，禁止追踪）中 `MAIL_*` / `TENCENT_SES_*` 由 `DotEnvMailEnvironmentPostProcessor` 以**最低优先级**注入，未配置 `.env` 时不影响启动，OS 环境变量始终优先。
 - **GitHub Actions CI（`ci-cd.yml` 与 `deploy.yml` 前置阶段）**：`SPRING_PROFILES_ACTIVE=test` 加载 `application-test.yml` 强制禁用真实 SES 发信并使用 `@MockBean`；测试、Gitleaks、OWASP、CodeQL 与 Docker Build 阶段**绝不接触或注入**任何生产密钥。
-- **生产部署门禁与密钥传递（`deploy.yml`）**：
+- **生产部署门禁（`deploy.yml`）**：
   - 部署工作流仅在白名单上游 CI（`workflow_id=361038024`、`.github/workflows/ci-cd.yml`、同仓库同分支 `main`、非 `pull_request`）的 `Fast Check`、`Secret Scan`、`OWASP Dependency Check`、`CodeQL Analysis (java)`、`Deployment Script Security Tests`、`Build & Test`、`Docker Build` 全部 `success` 后才允许通过门禁；`workflow_dispatch` 强制要求 `github.ref == 'refs/heads/main'` 并匹配相同 commit 的成功 CI 记录。
   - **生产发布总开关**：默认未设置或 `PRODUCTION_DEPLOY_ENABLED != 'true'` 时禁止 `deploy-production` Job 执行；仅在管理员于 GitHub Repository Variables 显式配置 `PRODUCTION_DEPLOY_ENABLED=true` 时允许进入 `environment: production`。
   - **SSH Host Key 固定校验**：必须在 GitHub Secrets/Variables 配置固定的 `ECS_SSH_KNOWN_HOSTS`，部署阶段强制启用 `StrictHostKeyChecking=yes` 并禁用动态 `ssh-keyscan`。
-  - **固定 root 辅助程序 + Ed25519 制品/配置联合签名 + 纯 JSON STDIN**：GitHub `production` Environment 额外保存 `CI_ARTIFACT_SIGNING_PRIVATE_KEY`（Ed25519 私钥，**绝不存放于 VPS、Git、JAR 或 Docker 镜像**）；`deploy-production` 对 `repository`、`commitSha`、`workflowRunId`、`jarSha256`、`frontendSha256`、`updatesSha256`、`issuedAt`、`expiresAt` 与随机 `nonce` 签名后，经加密 SSH `stdin` 传给 `/usr/local/sbin/vaccine-env-sync.py`。服务端先只读验证公钥 `/etc/vaccine-deploy/ci-artifact-signing.pub`（`root:root` `0600`）签名、`updatesSha256` 绑定及 `systemd` 配置完整性（不通过绝不修改 `/etc/vaccine-appointment-system.env`），随后消费 `nonce` 原子更新 env 并在后续步骤失败时自动回滚原环境文件，最终写入 `/var/lib/vaccine-deploy/expected-artifacts.json`；`deploy.sh` 通过 `/var/lib/vaccine-deploy/deploy.lock` 上的 `flock` 互斥锁串行执行并原子发布至 `/opt/evezero/projects/vaccine-appointment-system/backend/app.jar`（`root:vaccine` `0640`）和 `/opt/evezero/projects/vaccine-appointment-system/frontend/dist/`（保留 `frontend` 父目录）。`/etc/vaccine-appointment-system.env` 为明文运行配置，通过 `root` 权限与 `chmod 600` 保护（非磁盘加密存储）。
-  - 服务安装、重启、`/actuator/health` 校验与 `vaccine-env-sync.py` 只读邮件启动自检（同时校验 `active`、`邮件服务配置自检通过`、`enabled=true`、`provider=tencent`、`configured=true`，不向真实用户发送邮件）全部在 `deploy.sh` 回滚保护边界内串行执行；仅在健康检查、邮件自检与旧产物清理全部成功后才标记 `DEPLOY_SUCCEEDED=1`，任一环节失败自动恢复旧版 `backend/app.jar` 与 `frontend/dist` 并重启旧版本；`deploy.yml` 顶层使用同一并发组 `vaccine-appointment-production`（`cancel-in-progress: false`）协调 `workflow_run` 与 `workflow_dispatch`。
+  - **固定 root 辅助程序 + Ed25519 制品清单 + 纯 JSON STDIN**：GitHub `production` Environment 保存 `CI_ARTIFACT_SIGNING_PRIVATE_KEY`（Ed25519 私钥，**绝不存放于 VPS、Git、JAR 或 Docker 镜像**）。`deploy-production` 对 `repository`、`commitSha`、`workflowRunId`、`jarSha256`、`frontendSha256`、`nginxSha256`、空的 `updatesSha256`、`issuedAt`、`expiresAt` 与随机 `nonce` 签名后，经加密 SSH `stdin` 传给固定 root 辅助程序 `/usr/local/sbin/vaccine-env-sync.py`。JAR、前端 TAR 和 `vaccine-rate-limit.conf` 三个制品均由 SHA-256SUMS 与 Ed25519 签名清单双重校验；Nginx 配置还必须通过 root artifact guard 的窄白名单内容校验。常规应用发布不传输或覆盖邮件开关、SES 凭据、JWT、Redis 密码或 HMAC 密钥；VPS 现有 `/etc/vaccine-appointment-system.env` 是这些配置的唯一事实来源。辅助程序在消费 nonce 和发布前只读验证 Ed25519 签名、制品摘要、`systemd` 单元、显式 `MAIL_ENABLED` 状态、`JWT_SECRET` 与独立 `MAIL_REDIS_KEY_HMAC_SECRET`。当 `MAIL_ENABLED=false` 时允许无 SES 凭据的安全部署，并要求启动日志明确报告邮件已关闭；当 `MAIL_ENABLED=true` 时则必须验证 Tencent SES 配置完整。若校验失败，不写环境文件、不消费 nonce、不继续部署。
+  - `deploy.sh` 通过 `/var/lib/vaccine-deploy/deploy.lock` 上的 `flock` 互斥锁串行执行，并原子发布 `backend/app.jar`（`root:vaccine` `0640`）和 `frontend/dist/`；同时备份并安装经过签名的 `vaccine-rate-limit.conf` 到 `/etc/nginx/conf.d/`，检查站点仍在 `location /api/` 中引用 `vaccine_email_code_ip` 和 HTTP 429 状态。Nginx 配置更新必须先通过 `nginx -t` 才执行 `systemctl reload nginx`；后续任一部署阶段失败时会恢复原 Nginx 文件并再次验证、Reload。服务重启、`/actuator/health` 与条件化邮件启动自检也在回滚保护边界内执行；应用发布失败恢复旧版 JAR 与前端。整个 `deploy.yml` 使用统一并发组 `vaccine-appointment-production`（`cancel-in-progress: false`）。
+
 
 ### 生产 VPS 初始化安装与 Ed25519 签名公钥配置（需管理员人工执行）
 
@@ -94,11 +95,23 @@ openssl pkey -in ci-artifact-signing.key -pubout -out ci-artifact-signing.pub
 # 2. 安装 Root 独占公钥、固定程序与目录（deploy 用户不可读写）
 sudo install -d -o root -g root -m 0700 /etc/vaccine-deploy /var/lib/vaccine-deploy
 sudo install -o root -g root -m 0600 ci-artifact-signing.pub /etc/vaccine-deploy/ci-artifact-signing.pub
+# 生产切换前先备份现有三个 root-owned 部署辅助程序；以下替换必须来自已审查、已合并的 main commit。
+sudo install -d -o root -g root -m 0700 /root/vaccine-deploy-helper-backups
+sudo cp -a /usr/local/sbin/vaccine-env-sync.py /root/vaccine-deploy-helper-backups/vaccine-env-sync.py.before-nginx
+sudo cp -a /usr/local/sbin/vaccine-artifact-guard.py /root/vaccine-deploy-helper-backups/vaccine-artifact-guard.py.before-nginx
+sudo cp -a /opt/evezero/projects/vaccine-appointment-system/deploy.sh /root/vaccine-deploy-helper-backups/deploy.sh.before-nginx
+
+# 先在临时目录编译/语法检查，再一次性替换三件配套程序；不要只更新其中一个。
+python3 -m py_compile deploy/scripts/vaccine-env-sync.py deploy/scripts/vaccine-artifact-guard.py
+bash -n deploy/scripts/deploy.sh
 sudo install -o root -g root -m 0700 deploy/scripts/vaccine-env-sync.py /usr/local/sbin/vaccine-env-sync.py
 sudo install -o root -g root -m 0700 deploy/scripts/vaccine-artifact-guard.py /usr/local/sbin/vaccine-artifact-guard.py
 sudo install -o root -g root -m 0700 deploy/scripts/deploy.sh /opt/evezero/projects/vaccine-appointment-system/deploy.sh
 sudo install -d -o root -g root -m 0700 /opt/evezero/projects/vaccine-appointment-system/.root-staging
 sudo install -d -o root -g root -m 0755 /opt/evezero/projects/vaccine-appointment-system/backend /opt/evezero/projects/vaccine-appointment-system/frontend
+# 当前生产站点必须保留 /api/ 中的 limit_req 与 429 指令；只由 deploy.sh 管理 conf.d 中的独立 vaccine-rate-limit.conf，不覆盖 sites-enabled 及其他站点配置。
+sudo grep -nE 'limit_req zone=vaccine_email_code_ip burst=5 nodelay;|limit_req_status 429;' /etc/nginx/sites-enabled/vaccine.evezero.cn
+
 
 # 3. 若 VPS 尚未安装 python3 cryptography，可选安装 python3-cryptography（不安装时将自动回退调用 openssl pkeyutl 验证 Ed25519）
 command -v openssl >/dev/null && openssl version
@@ -156,7 +169,8 @@ Spring Boot 应用内部的 Redis 分布式限流与请求体拦截仅能保护�
    - 针对 `/api/auth/login`、`/api/auth/email-code`、`/api/users/register`、`/api/auth/password/reset` 配置 CC 防护速率策略与人机挑战规则。
    - 如开启 Cloudflare Turnstile，请在 `.env` / 服务端环境文件中设置 `TURNSTILE_ENABLED=true`、`TURNSTILE_MODE=adaptive`（或 `always`）、`TURNSTILE_SITE_KEY` 与 `TURNSTILE_SECRET_KEY`。
 3. **宿主机 Nginx 入口限流与可信代理配置**：
-   - 已在 `docker/nginx/nginx.conf` 中预置 `limit_req_zone`（`auth_strict` 5r/m + `api_general` 15r/s）、`limit_conn_zone`（单 IP 并发 30）、超时限制与安全响应头；如使用宿主机独立 Nginx（如 `/etc/nginx/sites-enabled/`），请将相应 `limit_req_zone` 与 `location ~ ^/api/(auth/(login|email-code|password/reset|refresh)|users/register)$` 规则同步至宿主机配置。
+   - 当前疫苗预约生产站点由宿主机 Nginx 提供 HTTPS，DNS A 记录直接指向阿里云公网 IP（未经过 Cloudflare 代理）。生产验证码接口配置由 `deploy/nginx/vaccine-rate-limit.conf` 管理，按 `$binary_remote_addr` 对 `/api/auth/email-code` 建立 `10r/m` 限流区域；宿主机站点的 `location /api/` 保留 `limit_req zone=vaccine_email_code_ip burst=5 nodelay;` 与 `limit_req_status 429;`。发布时该 conf 文件作为签名制品由 CI/CD 安装到 `/etc/nginx/conf.d/vaccine-rate-limit.conf`，备份旧文件、执行 `nginx -t` 并 Reload。CI 使用 Nginx 官方镜像验证配置语法，root artifact guard 只允许已审核的 map/limit_req_zone 配置结构。
+   - 若将来把域名前置到 CDN/WAF/Cloudflare 代理后，必须先在 Nginx 中配置准确的可信代理网段与真实 IP 恢复，并在后端 `TRUSTED_PROXY_CIDRS` 中仅配置明确可信的代理网段；禁止无条件信任任意来源提交的 `X-Forwarded-For`。
    - 若前端 Nginx 位于 CDN/WAF 之后，需在 Nginx 中通过 `set_real_ip_from <CDN回源CIDR>; real_ip_header X-Forwarded-For;` 恢复真实访客 IP，并在后端 `TRUSTED_PROXY_CIDRS` 中仅配置明确可信的代理网段（默认仅信任 `127.0.0.1/32,::1/128,172.16.0.0/12`），禁止无条件信任任意来源提交的 `X-Forwarded-For`。
 4. **数据库迁移**：
    - 存量生产数据库升级前请先备份 `sys_user` 表；应用启动时 `DataInitializer` 会幂等执行非破坏性迁移，亦可在维护窗口手动审核执行 `database/migration_auth_upgrade.sql`。

@@ -33,6 +33,10 @@ security:
   turnstile:
     enabled: false
     mode: off
+  captcha:
+    enabled: ${LOCAL_CAPTCHA_ENABLED:true}
+  risk-control:
+    enabled: ${RISK_CONTROL_ENABLED:false}
 
 app:
   upload-dir: ${UPLOAD_DIR:./target/test-uploads}
@@ -40,6 +44,8 @@ app:
     # 测试环境禁止触发真实邮件投递；集成测试同时通过 @MockBean MailService 校验交互
     enabled: false
     provider: ${MAIL_PROVIDER:tencent}
+    fail-closed-on-redis-error: ${MAIL_FAIL_CLOSED_ON_REDIS_ERROR:true}
+    redis-key-hmac-secret: ${MAIL_REDIS_KEY_HMAC_SECRET:test-only-mail-redis-key-hmac-secret-9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b}
     tencent:
       secret-id: ""
       secret-key: ""

@@ -94,20 +94,28 @@ security:
   rate-limit:
     enabled: ${RATE_LIMIT_ENABLED:true}
     global-api-ip-per-minute: ${RATE_LIMIT_GLOBAL_API_IP_PER_MIN:120}
+    login-ip-requests-per-minute: ${RATE_LIMIT_LOGIN_IP_REQ_PER_MIN:10}
     login-ip-failures-per-minute: ${RATE_LIMIT_LOGIN_IP_FAILS_PER_MIN:10}
     login-ip-cooldown-seconds: ${RATE_LIMIT_LOGIN_IP_COOLDOWN_SECONDS:60}
     login-account-ip-failures-max: ${RATE_LIMIT_LOGIN_ACCOUNT_IP_MAX:5}
     login-account-global-risk-threshold: ${RATE_LIMIT_LOGIN_ACCOUNT_GLOBAL_RISK:15}
-    register-ip-per-hour: ${RATE_LIMIT_REGISTER_IP_PER_HOUR:5}
+    register-ip-per-10-minutes: ${RATE_LIMIT_REGISTER_IP_PER_10MIN:5}
+    register-ip-per-hour: ${RATE_LIMIT_REGISTER_IP_PER_HOUR:10}
     register-device-per-hour: ${RATE_LIMIT_REGISTER_DEVICE_PER_HOUR:5}
-    email-code-ip-per-minute: ${RATE_LIMIT_EMAIL_CODE_IP_PER_MIN:10}
-    email-code-ip-per-hour: ${MAIL_MAX_SENDS_PER_IP:10}
     verify-code-ip-max-failures-per-hour: ${RATE_LIMIT_VERIFY_IP_FAILS_PER_HOUR:30}
+    password-reset-ip-per-10-minutes: ${RATE_LIMIT_PWD_RESET_IP_PER_10MIN:3}
+    password-reset-email-per-10-minutes: ${RATE_LIMIT_PWD_RESET_EMAIL_PER_10MIN:5}
     password-reset-ip-per-hour: ${RATE_LIMIT_PWD_RESET_IP_PER_HOUR:10}
     password-change-user-per-hour: ${RATE_LIMIT_PWD_CHANGE_USER_PER_HOUR:10}
+    email-bind-user-per-10-minutes: ${RATE_LIMIT_EMAIL_BIND_USER_PER_10MIN:5}
+    email-bind-ip-per-10-minutes: ${RATE_LIMIT_EMAIL_BIND_IP_PER_10MIN:10}
+    phone-change-user-per-10-minutes: ${RATE_LIMIT_PHONE_CHANGE_USER_PER_10MIN:5}
+    phone-change-ip-per-10-minutes: ${RATE_LIMIT_PHONE_CHANGE_IP_PER_10MIN:10}
+    captcha-ip-per-minute: ${RATE_LIMIT_CAPTCHA_IP_PER_MIN:30}
   turnstile:
     enabled: ${TURNSTILE_ENABLED:false}
     mode: ${TURNSTILE_MODE:adaptive}                             # off / adaptive（按风控触发）/ always
+    fallback-to-local-captcha: ${TURNSTILE_FALLBACK_LOCAL_CAPTCHA:true}
     site-key: ${TURNSTILE_SITE_KEY:}
     secret-key: ${TURNSTILE_SECRET_KEY:}
     verify-url: ${TURNSTILE_VERIFY_URL:https://challenges.cloudflare.com/turnstile/v0/siteverify}
@@ -116,6 +124,18 @@ security:
     risk-register-ip-threshold: ${TURNSTILE_RISK_REGISTER_THRESHOLD:2}
     risk-login-ip-failure-threshold: ${TURNSTILE_RISK_LOGIN_IP_THRESHOLD:3}
     risk-login-account-failure-threshold: ${TURNSTILE_RISK_LOGIN_ACC_THRESHOLD:5}
+  captcha:
+    enabled: ${LOCAL_CAPTCHA_ENABLED:true}
+    expire-seconds: ${LOCAL_CAPTCHA_EXPIRE_SECONDS:120}
+    code-length: ${LOCAL_CAPTCHA_CODE_LENGTH:4}
+    fail-closed-on-redis-error: ${LOCAL_CAPTCHA_FAIL_CLOSED:true}
+  risk-control:
+    enabled: ${RISK_CONTROL_ENABLED:true}
+    challenge-threshold: ${RISK_CHALLENGE_THRESHOLD:40}
+    block-threshold: ${RISK_BLOCK_THRESHOLD:80}
+    block-cooldown-seconds: ${RISK_BLOCK_COOLDOWN_SECONDS:120}
+    nat-pass-seconds: ${RISK_NAT_PASS_SECONDS:300}
+    block-disposable-email: ${RISK_BLOCK_DISPOSABLE_EMAIL:true}
 
 # ---- 应用 ----
 app:
@@ -131,11 +151,16 @@ app:
     max-verify-attempts: ${MAIL_MAX_VERIFY_ATTEMPTS:5}           # 单次验证码最多错误次数
     max-sends-per-hour: ${MAIL_MAX_SENDS_PER_HOUR:5}             # 单邮箱每小时上限
     max-sends-per-day: ${MAIL_MAX_SENDS_PER_DAY:10}              # 单邮箱每日上限
-    max-sends-per-ip-per-minute: ${MAIL_MAX_SENDS_PER_IP_MIN:10} # 单 IP 每分钟突发上限
+    max-sends-per-ip-per-minute: ${MAIL_MAX_SENDS_PER_IP_MIN:2} # 单 IP 每分钟上限
+    max-sends-per-ip-per-10-minutes: ${MAIL_MAX_SENDS_PER_IP_10MIN:5} # 单 IP 每 10 分钟上限
     max-sends-per-ip-per-hour: ${MAIL_MAX_SENDS_PER_IP:10}       # 单 IP 每小时上限
     max-sends-per-device-per-hour: ${MAIL_MAX_SENDS_PER_DEVICE:10}
     global-max-sends-per-minute: ${MAIL_GLOBAL_MAX_PER_MIN:30}   # 全局每分钟发信上限
+    global-max-sends-per-hour: ${MAIL_GLOBAL_MAX_PER_HOUR:100}   # 全局每小时发信上限
     global-max-sends-per-day: ${MAIL_GLOBAL_MAX_PER_DAY:200}     # 全局每日发信上限
+    send-lock-ttl-seconds: ${MAIL_SEND_LOCK_TTL_SECONDS:25}      # 邮箱发送分布式锁 TTL（需严格覆盖 SES 整体超时）
+    fail-closed-on-redis-error: ${MAIL_FAIL_CLOSED_ON_REDIS_ERROR:true} # Redis 故障时邮件路径安全拒绝
+    redis-key-hmac-secret: ${MAIL_REDIS_KEY_HMAC_SECRET:}        # 邮箱 Redis Key HMAC-SHA256 独立密钥（严禁与 JWT_SECRET 共用）
     circuit-breaker-failure-threshold: ${MAIL_CB_FAIL_THRESHOLD:5}
     circuit-breaker-cooldown-seconds: ${MAIL_CB_COOLDOWN_SECONDS:300}
     tencent:
@@ -147,7 +172,8 @@ app:
       from-name: ${TENCENT_SES_FROM_NAME:疫苗预约}               # 腾讯云 SES 发件人名称
       template-id: ${TENCENT_SES_TEMPLATE_ID:74833}              # 腾讯云 SES 已审核通过模板 ID（变量 code）
       subject: ${TENCENT_SES_SUBJECT:疫苗预约系统注册验证码}
-      timeout-seconds: ${TENCENT_SES_TIMEOUT_SECONDS:10}         # 腾讯云 SDK 请求超时（秒）
+      timeout-seconds: ${TENCENT_SES_TIMEOUT_SECONDS:5}          # 腾讯云 SDK connect/read/write 超时（秒）
+      call-timeout-seconds: ${TENCENT_SES_CALL_TIMEOUT_SECONDS:12} # 单次 SES HTTP 调用总超时上限（秒，禁用连接重试）
 
 # ---- Swagger / OpenAPI ----
 springdoc:
